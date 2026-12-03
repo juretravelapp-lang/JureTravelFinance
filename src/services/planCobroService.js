@@ -1,10 +1,20 @@
 // planCobroService.js - Plan de cobros con cuotas variables (cliente)
 import { STORAGE_KEY_PLANES_COBRO } from '../config/storage';
 
+export function generarCodigoTicket(quoteId = '') {
+  const id = String(quoteId || '').trim();
+  if (id.startsWith('TK-')) return id;
+  if (id.startsWith('COT-')) return `TK-${id.slice(4)}`;
+  const anio = new Date().getFullYear();
+  return `TK-${anio}-${Math.floor(100 + Math.random() * 900)}`;
+}
+
 export function crearPlanVacio(ventaId, totalVenta, moneda = 'USD', extras = {}) {
   return {
     id: `PLAN-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     ventaId,
+    clienteId: extras.clienteId || '',
+    codigoTicket: extras.codigoTicket || generarCodigoTicket(ventaId),
     clienteNombre: extras.clienteNombre || '',
     destino: extras.destino || '',
     notas: extras.notas || '',
@@ -106,11 +116,12 @@ export function recalcularCuotas(cuotas, cobrosAplicados) {
     const cobrado = porCuota[c.id] || 0;
     const saldo = Math.max(0, (Number(c.importe) || 0) - cobrado);
     let estado = c.estado;
-    if (estado !== 'cancelada' && estado !== 'dividida' && estado !== 'reprogramada') {
+    if (estado !== 'cancelada' && estado !== 'dividida') {
+      const hoy = new Date().toISOString().split('T')[0];
       if (saldo <= 0 && (Number(c.importe) || 0) > 0) estado = 'pagada';
       else if (cobrado > 0) estado = 'parcial';
-      else if (c.fechaVencimiento && c.fechaVencimiento < new Date().toISOString().split('T')[0]) estado = 'vencida';
-      else estado = 'pendiente';
+      else if (c.fechaVencimiento && c.fechaVencimiento < hoy) estado = 'vencida';
+      else if (estado !== 'reprogramada') estado = 'pendiente';
     }
     return { ...c, importeCobrado: cobrado, saldoPendiente: saldo, estado };
   });
@@ -118,9 +129,26 @@ export function recalcularCuotas(cuotas, cobrosAplicados) {
 
 // Aplicaciones de cobro por cuota derivadas de pagosClientes que tengan cuotaId.
 export function aplicacionesDesdePagos(pagosClientes, ventaId) {
-  return (pagosClientes || [])
-    .filter((p) => p.ventaId === ventaId && p.cuotaId)
-    .map((p) => ({ cuotaId: p.cuotaId, monto: Number(p.monto) || 0 }));
+  const apps = [];
+  (pagosClientes || []).forEach((p) => {
+    if (!p) return;
+    const pVentaId = p.ventaId || p.cotizacionId || '';
+    if (pVentaId === ventaId && p.cuotaId) {
+      const montoImputado = Number(p.equivalente) > 0 ? Number(p.equivalente) : (Number(p.monto) || 0);
+      apps.push({ cuotaId: p.cuotaId, monto: montoImputado });
+      return;
+    }
+    if (Array.isArray(p.aplicaciones)) {
+      p.aplicaciones.forEach((a) => {
+        const aVentaId = a?.ventaId || a?.cotizacionId || pVentaId;
+        if (aVentaId === ventaId && a?.cuotaId) {
+          const montoImputado = Number(a.equivalente) > 0 ? Number(a.equivalente) : (Number(a.monto) || 0);
+          apps.push({ cuotaId: a.cuotaId, monto: montoImputado });
+        }
+      });
+    }
+  });
+  return apps;
 }
 
 export function validarCobertura(cuotas, totalVenta) {

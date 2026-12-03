@@ -204,7 +204,7 @@ export default function ClientQuotePreviewModal({ quote, onClose }) {
                   marginBottom: '6px'
                 }}
               >
-                Ref. {quote.id || 'COT-NUEVA'}
+                Ticket {quote.codigoTicket || (quote.id ? String(quote.id).replace(/^COT-/, 'TK-') : 'NUEVO')} · {quote.id || 'COT-NUEVA'}
               </div>
               <div style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.82)' }}>
                 Emitido el {formatFechaLarga(fechaCotizacion || new Date().toISOString().split('T')[0])}

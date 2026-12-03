@@ -231,6 +231,7 @@ export default function CotizadorSabanas({
   const [mostrarResumenCliente, setMostrarResumenCliente] = useState(false);
 
   const quoteId = initialQuote?.id || `COT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+  const codigoTicket = initialQuote?.codigoTicket || (quoteId.startsWith('COT-') ? `TK-${quoteId.slice(4)}` : `TK-${quoteId}`);
 
   const todasLasLineas = useMemo(
     () => sabanas.flatMap((s) => s.lineas.map((l) => ({ linea: l, sabana: s }))),
@@ -384,6 +385,8 @@ export default function CotizadorSabanas({
 
     return {
       id: quoteId,
+      codigoTicket,
+      clienteId: initialQuote?.clienteId || '',
       cliente: nombreTitular,
       emailCliente: initialQuote?.emailCliente || personasLimpias[0]?.correo || '',
       telefonoCliente: initialQuote?.telefonoCliente || personasLimpias[0]?.celular || '',

@@ -85,3 +85,64 @@ export function buscarCliente(clientes, nombre) {
   const n = nombre.trim().toLowerCase();
   return (clientes || []).find((c) => (c.nombre || '').trim().toLowerCase() === n) || null;
 }
+
+/**
+ * Resuelve o crea un cliente en el maestro a partir de datos de una venta/cotización.
+ * Prioriza coincidencia por `clienteId`, luego por `documento` (si viene) y finalmente por `nombre`.
+ */
+export function buscarORegistrarCliente(clientes = [], datos = {}) {
+  const lista = Array.isArray(clientes) ? clientes : [];
+  const nombre = (datos.nombre || datos.cliente || '').trim();
+  const doc = (datos.documento || '').trim();
+  const idBuscado = datos.clienteId || '';
+
+  let encontrado = null;
+  if (idBuscado) {
+    encontrado = lista.find((c) => c.id === idBuscado) || null;
+  }
+  if (!encontrado && doc) {
+    encontrado = lista.find((c) => (c.documento || '').trim() === doc) || null;
+  }
+  if (!encontrado && nombre) {
+    encontrado = buscarCliente(lista, nombre);
+  }
+
+  if (encontrado) {
+    const email = encontrado.email || datos.email || datos.emailCliente || '';
+    const telefono = encontrado.telefono || datos.telefono || datos.telefonoCliente || '';
+    const documento = encontrado.documento || doc;
+    if (email !== encontrado.email || telefono !== encontrado.telefono || documento !== encontrado.documento) {
+      const actualizado = {
+        ...encontrado,
+        email,
+        telefono,
+        documento,
+        fechaModificacion: new Date().toISOString().split('T')[0]
+      };
+      return {
+        clientes: lista.map((c) => (c.id === encontrado.id ? actualizado : c)),
+        cliente: actualizado
+      };
+    }
+    return { clientes: lista, cliente: encontrado };
+  }
+
+  if (!nombre || nombre.toLowerCase() === 'sin cliente') {
+    return { clientes: lista, cliente: null };
+  }
+
+  const nuevo = normalizarCliente({
+    id: idBuscado || `CLI-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    nombre,
+    documento: doc,
+    email: datos.email || datos.emailCliente || '',
+    telefono: datos.telefono || datos.telefonoCliente || '',
+    observaciones: datos.observaciones || 'Registrado automáticamente desde operación.',
+    fechaAlta: datos.fechaAlta || new Date().toISOString().split('T')[0]
+  });
+
+  return {
+    clientes: [...lista, nuevo],
+    cliente: nuevo
+  };
+}

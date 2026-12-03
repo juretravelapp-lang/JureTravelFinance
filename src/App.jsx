@@ -23,7 +23,9 @@ import ReportesView from './components/Reportes/ReportesView';
 import ConfirmDialog from './components/Common/ConfirmDialog';
 import FichaViaje from './components/FichaViaje/FichaViaje';
 import { STORAGE_KEY_QUOTES, STORAGE_KEY_OPERADORES, STORAGE_KEY_COBROS_CLIENTES, STORAGE_KEY_CLIENTES, STORAGE_KEY_PLANES_COBRO, STORAGE_KEY_THEME } from './config/storage';
-import { cargarClientes, guardarClientes, clientesDesdeCotizaciones } from './services/clientesService';
+import { cargarClientes, guardarClientes, clientesDesdeCotizaciones, buscarORegistrarCliente } from './services/clientesService';
+import { generarCodigoTicket } from './services/planCobroService';
+import { derivarCobrosDesdeCotizaciones, imputarPagosPorViaje } from './services/cobroService';
 
 import { INITIAL_COTIZACIONES, INITIAL_OPERADORES, INITIAL_CONFIGURACION_MENSUAL } from './data/initialData';
 import {
@@ -369,17 +371,55 @@ export default function App() {
   }, [planesCobro]);
 
   // Sincronización suave: asegurar que los clientes que aparecen en cotizaciones
-  // existan en la ficha de clientes (sin duplicar).
+  // existan en la ficha de clientes (sin duplicar), y que cotizaciones y planes
+  // tengan `codigoTicket` y `clienteId` vinculados.
   useEffect(() => {
     const derivados = clientesDesdeCotizaciones(cotizaciones);
-    if (derivados.length === 0) return;
-    setClientes((prev) => {
-      const nombres = new Set(prev.map((c) => (c.nombre || '').trim().toLowerCase()));
+    let clientesActualizados = clientes;
+    if (derivados.length > 0) {
+      const nombres = new Set(clientes.map((c) => (c.nombre || '').trim().toLowerCase()));
       const nuevos = derivados.filter((d) => !nombres.has(d.nombre.trim().toLowerCase()));
-      if (nuevos.length === 0) return prev;
-      return [...prev, ...nuevos];
+      if (nuevos.length > 0) {
+        clientesActualizados = [...clientes, ...nuevos];
+        setClientes(clientesActualizados);
+      }
+    }
+
+    const clientePorNombre = new Map(
+      clientesActualizados.map((c) => [(c.nombre || '').trim().toLowerCase(), c.id])
+    );
+
+    let quotesChanged = false;
+    const quotesNorm = (cotizaciones || []).map((q) => {
+      if (!q) return q;
+      const ticket = q.codigoTicket || generarCodigoTicket(q.id);
+      const cid = q.clienteId || clientePorNombre.get((q.cliente || '').trim().toLowerCase()) || '';
+      if (ticket !== q.codigoTicket || cid !== (q.clienteId || '')) {
+        quotesChanged = true;
+        return { ...q, codigoTicket: ticket, clienteId: cid };
+      }
+      return q;
     });
-  }, [cotizaciones]);
+    if (quotesChanged) {
+      setCotizaciones(quotesNorm);
+    }
+
+    const quoteMap = new Map(quotesNorm.map((q) => [q.id, q]));
+    let planesChanged = false;
+    const planesNorm = (planesCobro || []).map((pl) => {
+      const q = quoteMap.get(pl.ventaId);
+      const ticket = pl.codigoTicket || q?.codigoTicket || generarCodigoTicket(pl.ventaId);
+      const cid = pl.clienteId || q?.clienteId || '';
+      if (ticket !== pl.codigoTicket || cid !== (pl.clienteId || '')) {
+        planesChanged = true;
+        return { ...pl, codigoTicket: ticket, clienteId: cid };
+      }
+      return pl;
+    });
+    if (planesChanged) {
+      setPlanesCobro(planesNorm);
+    }
+  }, [cotizaciones, clientes, planesCobro]);
 
   const handleAgregarOperador = (nuevo) => {
     if (!nuevo) return;
@@ -463,9 +503,32 @@ export default function App() {
     persistPagosManuales((pagosTTOOManuales || []).filter((m) => m.id !== manualId));
   };
 
+  const sincronizarEstadoContableCotizaciones = (siguientePagos, listaQuotes = cotizaciones) => {
+    const imputados = imputarPagosPorViaje(derivarCobrosDesdeCotizaciones(listaQuotes), siguientePagos);
+    const porId = new Map(imputados.map((c) => [c.cotizacionId, c]));
+    let huboCambio = false;
+    const actualizadas = (listaQuotes || []).map((q) => {
+      const c = porId.get(q.id);
+      if (!c) return q;
+      if (c.saldo <= 0.005 && c.pagado > 0.005 && q.estado !== 'Pagada') {
+        huboCambio = true;
+        return { ...q, estado: 'Pagada' };
+      }
+      if (c.saldo > 0.005 && q.estado === 'Pagada') {
+        huboCambio = true;
+        return { ...q, estado: 'Aceptada' };
+      }
+      return q;
+    });
+    if (huboCambio) {
+      persistQuotes(actualizadas);
+    }
+  };
+
   const persistPagosClientes = (updated) => {
     const siguiente = typeof updated === 'function' ? updated(pagosClientes || []) : updated;
     setPagosClientes(siguiente);
+    sincronizarEstadoContableCotizaciones(siguiente);
     try {
       localStorage.setItem(STORAGE_KEY_COBROS_CLIENTES, JSON.stringify(siguiente));
       savePagosClientesLocal(siguiente);
@@ -523,16 +586,46 @@ export default function App() {
 
   // Handlers
   const handleSaveQuote = (savedQuote) => {
-    const existsIndex = cotizaciones.findIndex((q) => q.id === savedQuote.id);
+    const { clientes: clientesActualizados, cliente: clienteResuelto } = buscarORegistrarCliente(clientes, {
+      clienteId: savedQuote.clienteId,
+      nombre: savedQuote.cliente,
+      email: savedQuote.emailCliente,
+      telefono: savedQuote.telefonoCliente,
+      fechaAlta: savedQuote.fechaCotizacion
+    });
+    if (clientesActualizados !== clientes) {
+      setClientes(clientesActualizados);
+    }
+
+    const quoteConRelaciones = {
+      ...savedQuote,
+      clienteId: clienteResuelto?.id || savedQuote.clienteId || '',
+      codigoTicket: savedQuote.codigoTicket || generarCodigoTicket(savedQuote.id)
+    };
+
+    const existsIndex = cotizaciones.findIndex((q) => q.id === quoteConRelaciones.id);
     let updated;
     if (existsIndex >= 0) {
       updated = [...cotizaciones];
-      updated[existsIndex] = savedQuote;
+      updated[existsIndex] = quoteConRelaciones;
     } else {
-      updated = [savedQuote, ...cotizaciones];
+      updated = [quoteConRelaciones, ...cotizaciones];
     }
     persistQuotes(updated);
-    setEditingQuote(savedQuote);
+    setPlanesCobro((prev) =>
+      prev.map((pl) =>
+        pl.ventaId === quoteConRelaciones.id
+          ? {
+              ...pl,
+              clienteId: quoteConRelaciones.clienteId,
+              codigoTicket: quoteConRelaciones.codigoTicket,
+              clienteNombre: quoteConRelaciones.cliente || pl.clienteNombre,
+              destino: quoteConRelaciones.destino || pl.destino
+            }
+          : pl
+      )
+    );
+    setEditingQuote(quoteConRelaciones);
   };
 
   const handleEditQuote = (quoteToEdit) => {
@@ -722,6 +815,8 @@ export default function App() {
               cotizaciones={cotizaciones}
               onIrACotizador={handleNewQuote}
               pagosClientes={pagosClientes}
+              planesCobro={planesCobro}
+              onGuardarPlanes={setPlanesCobro}
               onRegistrarCobroCliente={handleRegistrarCobroCliente}
               onRegistrarCobrosClientesLote={handleRegistrarCobrosClientesLote}
               onEliminarCobroCliente={handleEliminarCobroCliente}
@@ -767,6 +862,7 @@ export default function App() {
               clientes={clientes}
               cotizaciones={cotizaciones}
               pagosClientes={pagosClientes}
+              planesCobro={planesCobro}
             />
           )}
 

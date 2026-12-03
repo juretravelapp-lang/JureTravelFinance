@@ -14,7 +14,7 @@ import React, { useMemo, useState } from 'react';
 import {
   HandCoins, Info, Users, ArrowDownCircle, TrendingUp, CalendarClock,
   Plus, CreditCard, Trash2, Search, ReceiptText, Wallet, ChevronDown,
-  CalendarDays, Filter, ArrowUpDown, CheckCircle2
+  CalendarDays, Filter, ArrowUpDown, CheckCircle2, AlertTriangle, ArrowRight
 } from 'lucide-react';
 import CalendarioMensual from '../Calendario/CalendarioMensual';
 import RegistrarCobroModal from './RegistrarCobroModal';
@@ -34,6 +34,7 @@ import {
   MONEDAS_COBRO
 } from '../../services/cobroService';
 import { formatearMonto, formatFechaLarga, mesDeISO, hoyISO } from '../../services/calendarioService';
+import { recalcularCuotas, aplicacionesDesdePagos, reprogramarCuota, guardarPlanes } from '../../services/planCobroService';
 
 const ESTADOS_AGENDA = [
   { value: '', label: 'Todos los estados' },
@@ -86,6 +87,8 @@ export default function CalendarioCobrosView({
   cotizaciones = [],
   onIrACotizador,
   pagosClientes = [],
+  planesCobro = [],
+  onGuardarPlanes,
   onRegistrarCobroCliente,
   onRegistrarCobrosClientesLote,
   onEliminarCobroCliente,
@@ -100,18 +103,18 @@ export default function CalendarioCobrosView({
   );
   const monedaGeneral = cobros[0]?.moneda || 'USD';
 
+  const hoy = hoyISO();
   const [vista, setVista] = useState('agenda');
   const [rango, setRango] = useState('semana');
   const [filtros, setFiltros] = useState({
     cliente: '', moneda: '', estado: '', destino: '', orden: 'fecha'
   });
-  const [mesCalendario, setMesCalendario] = useState(() =>
-    cobros[0]?.fechaReferencia ? mesDeISO(cobros[0].fechaReferencia) : mesDeISO(hoyISO())
-  );
-  const [diaSeleccionado, setDiaSeleccionado] = useState(null);
-  const [mostrarCalendario, setMostrarCalendario] = useState(false);
+  const [mesCalendario, setMesCalendario] = useState(() => mesDeISO(hoy));
+  const [diaSeleccionado, setDiaSeleccionado] = useState(() => hoy);
+  const [mostrarCalendario, setMostrarCalendario] = useState(true);
+  const [reprogramandoKey, setReprogramandoKey] = useState(null);
+  const [fechaReprogramacion, setFechaReprogramacion] = useState(hoy);
 
-  const hoy = hoyISO();
   const rangoActual = useMemo(() => rangoAgenda(rango, hoy), [rango, hoy]);
 
   const agenda = useMemo(
@@ -130,18 +133,155 @@ export default function CalendarioCobrosView({
     return totales;
   }, [agenda]);
 
-  const eventosCalendario = useMemo(
-    () => cobrosImputados.map((c) => ({
-      fecha: c.fechaReferencia,
-      monto: c.montoTotal,
-      nivel: c.saldo <= 0.005 ? 'pagado' : 'proximo'
-    })),
-    [cobrosImputados]
-  );
-  const cobrosDelDia = useMemo(
-    () => (diaSeleccionado ? cobrosImputados.filter((c) => c.fechaReferencia === diaSeleccionado) : []),
-    [cobrosImputados, diaSeleccionado]
-  );
+  const cuotasPorVenta = useMemo(() => {
+    const mapa = new Map();
+    (planesCobro || []).forEach((plan) => {
+      if (!plan?.ventaId || !Array.isArray(plan.cuotas)) return;
+      const apps = aplicacionesDesdePagos(pagosClientes, plan.ventaId);
+      const activas = recalcularCuotas(plan.cuotas, apps)
+        .filter((cuota) => cuota.estado !== 'dividida' && cuota.estado !== 'cancelada')
+        .map((cuota) => ({ ...cuota, planId: plan.id }));
+      if (activas.length > 0) mapa.set(plan.ventaId, activas);
+    });
+    return mapa;
+  }, [planesCobro, pagosClientes]);
+
+  const eventosCalendario = useMemo(() => {
+    const lista = [];
+    cobrosImputados.forEach((c) => {
+      const cuotasPlan = cuotasPorVenta.get(c.cotizacionId);
+      if (cuotasPlan && cuotasPlan.length > 0) {
+        cuotasPlan.forEach((cuota) => {
+          const fecha = cuota.fechaPactada || cuota.fechaVencimiento || c.fechaReferencia;
+          if (!fecha) return;
+          const monto = cuota.saldoPendiente > 0.005 ? cuota.saldoPendiente : cuota.importe;
+          const nivel =
+            cuota.estado === 'pagada'
+              ? 'pagado'
+              : fecha < hoy
+                ? 'vencido'
+                : 'proximo';
+          lista.push({ fecha, monto, nivel });
+        });
+      } else {
+        lista.push({
+          fecha: c.fechaReferencia,
+          monto: c.montoTotal,
+          nivel: c.saldo <= 0.005 ? 'pagado' : 'proximo'
+        });
+      }
+    });
+    return lista;
+  }, [cobrosImputados, cuotasPorVenta, hoy]);
+
+  const cobrosDelDia = useMemo(() => {
+    if (!diaSeleccionado) return [];
+    const lista = [];
+    cobrosImputados.forEach((c) => {
+      const cuotasPlan = cuotasPorVenta.get(c.cotizacionId);
+      if (cuotasPlan && cuotasPlan.length > 0) {
+        cuotasPlan
+          .filter((cuota) => (cuota.fechaPactada || cuota.fechaVencimiento) === diaSeleccionado)
+          .forEach((cuota) => {
+            const pagada = cuota.estado === 'pagada' || cuota.saldoPendiente <= 0.005;
+            const fechaProg = cuota.fechaPactada || cuota.fechaVencimiento;
+            lista.push({
+              ...c,
+              clave: `${c.clave}::${cuota.id}`,
+              planId: cuota.planId,
+              cuotaId: cuota.id,
+              cuotaNumero: cuota.numero,
+              cuotaConcepto: cuota.concepto || `Cuota ${cuota.numero}`,
+              concepto: `${cuota.concepto || `Cuota ${cuota.numero}`} · ${c.concepto}`,
+              saldo: pagada ? cuota.importe : cuota.saldoPendiente,
+              saldoPendiente: cuota.saldoPendiente,
+              montoCuota: cuota.importe,
+              estadoCuota: cuota.estado,
+              fechaProgramada: fechaProg,
+              fechaOriginal: cuota.fechaOriginal || null,
+              pagada
+            });
+          });
+      } else if (c.fechaReferencia === diaSeleccionado) {
+        lista.push({ ...c, pagada: c.saldo <= 0.005, fechaProgramada: c.fechaReferencia });
+      }
+    });
+    return lista;
+  }, [cobrosImputados, cuotasPorVenta, diaSeleccionado]);
+
+  const totalesDiaPorMoneda = useMemo(() => {
+    const map = {};
+    cobrosDelDia.forEach((item) => {
+      if (item.pagada) return;
+      const m = item.moneda || 'USD';
+      map[m] = (map[m] || 0) + (Number(item.saldoPendiente ?? item.saldo) || 0);
+    });
+    return map;
+  }, [cobrosDelDia]);
+
+  const cuotasVencidas = useMemo(() => {
+    const lista = [];
+    cobrosImputados.forEach((c) => {
+      const cuotasPlan = cuotasPorVenta.get(c.cotizacionId);
+      if (!cuotasPlan || cuotasPlan.length === 0) return;
+      cuotasPlan.forEach((cuota) => {
+        if (cuota.estado === 'pagada' || cuota.saldoPendiente <= 0.005) return;
+        const fecha = cuota.fechaPactada || cuota.fechaVencimiento;
+        if (!fecha || fecha >= hoy) return;
+        lista.push({
+          ...c,
+          clave: `${c.clave}::${cuota.id}`,
+          planId: cuota.planId,
+          cuotaId: cuota.id,
+          cuotaNumero: cuota.numero,
+          cuotaConcepto: cuota.concepto || `Cuota ${cuota.numero}`,
+          concepto: `${cuota.concepto || `Cuota ${cuota.numero}`} · ${c.concepto}`,
+          fechaProgramada: fecha,
+          fechaOriginal: cuota.fechaOriginal || null,
+          motivo: cuota.motivo || '',
+          saldo: cuota.saldoPendiente,
+          montoCuota: cuota.importe
+        });
+      });
+    });
+    return lista.sort((a, b) => a.fechaProgramada.localeCompare(b.fechaProgramada));
+  }, [cobrosImputados, cuotasPorVenta, hoy]);
+
+  const trasladarCuotaAFecha = (planId, cuotaId, nuevaFecha, motivo = 'Trasladada por atraso o feriado') => {
+    if (!nuevaFecha || !cuotaId) return;
+    const next = (planesCobro || []).map((plan) => {
+      if (planId && plan.id !== planId) return plan;
+      if (!Array.isArray(plan.cuotas) || !plan.cuotas.some((c) => c.id === cuotaId)) return plan;
+      return {
+        ...plan,
+        cuotas: plan.cuotas.map((c) => (c.id === cuotaId ? reprogramarCuota(c, nuevaFecha, motivo) : c))
+      };
+    });
+    guardarPlanes(next);
+    onGuardarPlanes?.(next);
+    setReprogramandoKey(null);
+    setDiaSeleccionado(nuevaFecha);
+    setMesCalendario(mesDeISO(nuevaFecha));
+  };
+
+  const trasladarTodasVencidasAHoy = () => {
+    if (cuotasVencidas.length === 0) return;
+    const ids = new Set(cuotasVencidas.map((v) => v.cuotaId));
+    const next = (planesCobro || []).map((plan) => {
+      if (!Array.isArray(plan.cuotas) || !plan.cuotas.some((c) => ids.has(c.id))) return plan;
+      return {
+        ...plan,
+        cuotas: plan.cuotas.map((c) =>
+          ids.has(c.id) ? reprogramarCuota(c, hoy, 'Trasladada a hoy en lote desde calendario') : c
+        )
+      };
+    });
+    guardarPlanes(next);
+    onGuardarPlanes?.(next);
+    setReprogramandoKey(null);
+    setDiaSeleccionado(hoy);
+    setMesCalendario(mesDeISO(hoy));
+  };
 
   const balancePorCliente = useMemo(() => clientesUnicos.map((cliente) => {
     const viajes = cobrosImputados.filter((c) => c.cliente === cliente);
@@ -358,32 +498,203 @@ export default function CalendarioCobrosView({
                       <div className="card-icon"><CalendarClock size={18} /></div>
                       <div>
                         <h3 className="card-title">Cobros del día</h3>
-                        <p className="card-subtitle">{diaSeleccionado ? formatFechaLarga(diaSeleccionado) : 'Selecciona un día'}</p>
+                        <p className="card-subtitle">
+                          {diaSeleccionado ? formatFechaLarga(diaSeleccionado) : 'Selecciona un día'}
+                          {cobrosDelDia.length > 0 && ` · ${cobrosDelDia.length} ${cobrosDelDia.length === 1 ? 'cuota/compromiso' : 'cuotas/compromisos'}`}
+                        </p>
                       </div>
                     </div>
+                    {Object.keys(totalesDiaPorMoneda).length > 0 && (
+                      <span className="pill-badge" style={{ background: 'rgba(13, 148, 136, 0.12)', color: '#0f766e' }}>
+                        A cobrar: {Object.entries(totalesDiaPorMoneda).map(([m, tot]) => formatearMonto(tot, m)).join(' + ')}
+                      </span>
+                    )}
                   </div>
                   {cobrosDelDia.length === 0 ? (
                     <div className="empty-state" style={{ padding: '18px 12px' }}>
-                      <p>Sin cobros para este día.</p>
+                      <p>Sin cobros programados para este día.</p>
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       {cobrosDelDia.map((c) => (
                         <div key={c.clave} className="row-soft">
-                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
-                            <button className="jf-link" onClick={() => onAbrirFicha?.(c.cotizacionId, 'cobros')} title="Ver ficha del viaje">
-                              {c.cliente}
-                            </button>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <button className="jf-link" onClick={() => onAbrirFicha?.(c.cotizacionId, 'cobros')} title="Ver ficha del viaje">
+                                {c.cliente}
+                              </button>
+                              {c.pagada ? (
+                                <span className="pill-badge" style={{ background: 'rgba(16, 185, 129, 0.14)', color: '#047857', fontSize: '0.72rem' }}>Cobrada</span>
+                              ) : c.fechaProgramada && c.fechaProgramada < hoy ? (
+                                <span className="pill-badge" style={{ background: 'rgba(220, 38, 38, 0.12)', color: '#b91c1c', fontSize: '0.72rem' }}>Vencida</span>
+                              ) : c.estadoCuota === 'reprogramada' ? (
+                                <span className="pill-badge" style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#b45309', fontSize: '0.72rem' }}>Trasladada</span>
+                              ) : (
+                                <span className="pill-badge" style={{ background: 'rgba(37, 99, 235, 0.12)', color: '#1d4ed8', fontSize: '0.72rem' }}>Pendiente</span>
+                              )}
+                            </div>
                             <strong className="mono">{formatearMonto(c.saldo, c.moneda)}</strong>
                           </div>
-                          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{c.concepto}</div>
-                          <button className="btn btn-primary btn-sm" style={{ marginTop: '6px' }} onClick={() => abrirModalPago(c)}>
-                            Registrar pago
-                          </button>
+                          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                            {c.concepto}
+                            {c.fechaOriginal && c.fechaOriginal !== c.fechaProgramada && (
+                              <span style={{ marginLeft: '6px', color: '#b45309' }}>
+                                (orig. {c.fechaOriginal.split('-').reverse().join('/')})
+                              </span>
+                            )}
+                          </div>
+                          {!c.pagada && (
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'center' }}>
+                              <button className="btn btn-primary btn-sm" onClick={() => abrirModalPago(c)}>
+                                Cobrar
+                              </button>
+                              {c.cuotaId && c.fechaProgramada !== hoy && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => trasladarCuotaAFecha(c.planId, c.cuotaId, hoy, 'Trasladada al día actual')}
+                                  title="Mover esta cuota impaga al día de hoy"
+                                >
+                                  <ArrowRight size={13} /> Trasladar a hoy
+                                </button>
+                              )}
+                              {c.cuotaId && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => {
+                                    setReprogramandoKey(reprogramandoKey === c.clave ? null : c.clave);
+                                    setFechaReprogramacion(hoy);
+                                  }}
+                                >
+                                  Mover fecha
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {reprogramandoKey === c.clave && c.cuotaId && (
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '8px', flexWrap: 'wrap' }}>
+                              <input
+                                type="date"
+                                className="input-field"
+                                style={{ width: 'auto', padding: '4px 8px', fontSize: '0.82rem' }}
+                                value={fechaReprogramacion}
+                                onChange={(e) => setFechaReprogramacion(e.target.value)}
+                              />
+                              <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => trasladarCuotaAFecha(c.planId, c.cuotaId, fechaReprogramacion, 'Reprogramada desde calendario')}
+                              >
+                                Confirmar
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
                   )}
+                </div>
+              </div>
+            )}
+
+            {cuotasVencidas.length > 0 && (
+              <div
+                style={{
+                  marginTop: '14px',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(220, 38, 38, 0.28)',
+                  background: 'rgba(254, 242, 242, 0.7)'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertTriangle size={18} color="#dc2626" />
+                    <div>
+                      <strong style={{ color: '#991b1b' }}>
+                        Cuotas vencidas sin cobrar ({cuotasVencidas.length})
+                      </strong>
+                      <div style={{ fontSize: '0.8rem', color: '#7f1d1d' }}>
+                        Pagos atrasados o vencidos en feriado/fin de semana. Trasladalos al día de hoy para no perder el cobro.
+                      </div>
+                    </div>
+                  </div>
+                  <button className="btn btn-primary btn-sm" onClick={trasladarTodasVencidasAHoy}>
+                    <ArrowRight size={14} /> Trasladar todas a hoy
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {cuotasVencidas.map((v) => (
+                    <div
+                      key={v.clave}
+                      style={{
+                        background: '#ffffff',
+                        border: '1px solid rgba(220, 38, 38, 0.18)',
+                        borderRadius: '8px',
+                        padding: '8px 12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          {v.codigoTicket && <span className="badge badge-neutral mono">{v.codigoTicket}</span>}
+                          <button className="jf-link" onClick={() => onAbrirFicha?.(v.cotizacionId, 'cobros')}>
+                            {v.cliente}
+                          </button>
+                          <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{v.concepto}</span>
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: '#b91c1c', marginTop: '2px' }}>
+                          Vencía el {v.fechaProgramada.split('-').reverse().join('/')}
+                          {v.fechaOriginal && v.fechaOriginal !== v.fechaProgramada && (
+                            <span style={{ color: 'var(--text-muted)', marginLeft: '6px' }}>
+                              (original {v.fechaOriginal.split('-').reverse().join('/')})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <strong className="mono" style={{ color: '#991b1b' }}>{formatearMonto(v.saldo, v.moneda)}</strong>
+                        <button className="btn btn-primary btn-sm" onClick={() => abrirModalPago(v)}>
+                          Cobrar
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => trasladarCuotaAFecha(v.planId, v.cuotaId, hoy, 'Trasladada a hoy por vencimiento')}
+                        >
+                          <ArrowRight size={13} /> Trasladar a hoy
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            const key = `venc-${v.clave}`;
+                            setReprogramandoKey(reprogramandoKey === key ? null : key);
+                            setFechaReprogramacion(hoy);
+                          }}
+                        >
+                          Otra fecha
+                        </button>
+                      </div>
+                      {reprogramandoKey === `venc-${v.clave}` && (
+                        <div style={{ width: '100%', display: 'flex', gap: '6px', alignItems: 'center', marginTop: '4px' }}>
+                          <input
+                            type="date"
+                            className="input-field"
+                            style={{ width: 'auto', padding: '4px 8px', fontSize: '0.82rem' }}
+                            value={fechaReprogramacion}
+                            onChange={(e) => setFechaReprogramacion(e.target.value)}
+                          />
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => trasladarCuotaAFecha(v.planId, v.cuotaId, fechaReprogramacion, 'Reprogramada desde vencimientos')}
+                          >
+                            Mover a fecha
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -416,11 +727,12 @@ export default function CalendarioCobrosView({
                     <caption className="sr-only">Detalle financiero</caption>
                     <thead>
                       <tr>
-                        <th scope="col">Cliente</th>
+                        <th scope="col">Ticket / Cliente</th>
                         <th scope="col">Viaje / Destino</th>
-                        <th scope="col" style={{ textAlign: 'right' }}>Pax</th>
+                        <th scope="col">Cuota actual / Plan</th>
                         <th scope="col" style={{ textAlign: 'right' }}>Total</th>
-                        <th scope="col" style={{ textAlign: 'right' }}>Saldo</th>
+                        <th scope="col" style={{ textAlign: 'right' }}>Cobrado</th>
+                        <th scope="col" style={{ textAlign: 'right' }}>Falta cobrar</th>
                         <th scope="col">Estado</th>
                         <th scope="col"></th>
                       </tr>
@@ -428,23 +740,71 @@ export default function CalendarioCobrosView({
                     <tbody>
                       {grupo.items.map((c) => {
                         const sem = estadoSemaforo(c);
+                        const cuotasPlan = cuotasPorVenta.get(c.cotizacionId) || [];
+                        const pendientes = cuotasPlan.filter((cuo) => cuo.estado !== 'pagada' && Number(cuo.saldoPendiente) > 0.005);
+                        const cuotaActual = pendientes.sort((a, b) => (a.fechaPactada || a.fechaVencimiento || '').localeCompare(b.fechaPactada || b.fechaVencimiento || ''))[0] || null;
+                        const totalCuotas = cuotasPlan.length;
+                        const pagadasCount = cuotasPlan.filter((cuo) => cuo.estado === 'pagada' || Number(cuo.saldoPendiente) <= 0.005).length;
+                        const cobroParaModal = cuotaActual
+                          ? {
+                              ...c,
+                              cuotaId: cuotaActual.id,
+                              cuotaConcepto: cuotaActual.concepto || `Cuota ${cuotaActual.numero}`,
+                              saldo: cuotaActual.saldoPendiente
+                            }
+                          : c;
                         return (
                           <tr key={c.clave}>
                             <td>
-                              <button className="jf-link" onClick={() => onAbrirFicha?.(c.cotizacionId, 'cobros')} title="Ver ficha del viaje">
-                                {c.cliente}
-                              </button>
-                              <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{c.cotizacionId}</div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span className="badge badge-neutral mono" style={{ fontSize: '0.72rem' }}>
+                                  {c.codigoTicket || (c.cotizacionId ? String(c.cotizacionId).replace(/^COT-/, 'TK-') : '—')}
+                                </span>
+                                <button className="jf-link" onClick={() => onAbrirFicha?.(c.cotizacionId, 'cobros')} title="Ver ficha del viaje">
+                                  {c.cliente}
+                                </button>
+                              </div>
+                              <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                {c.cotizacionId} · {c.pax} PAX
+                              </div>
                             </td>
-                            <td style={{ maxWidth: '260px' }}>{c.concepto}</td>
-                            <td className="mono" style={{ textAlign: 'right' }}>{c.pax}</td>
+                            <td style={{ maxWidth: '220px' }}>{c.concepto}</td>
+                            <td>
+                              {cuotaActual ? (
+                                <div>
+                                  <div style={{ fontWeight: 600, fontSize: '0.84rem' }}>
+                                    {cuotaActual.concepto || `Cuota ${cuotaActual.numero}`}
+                                    {totalCuotas > 0 && (
+                                      <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '5px' }}>
+                                        ({pagadasCount}/{totalCuotas} pagas)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div style={{ fontSize: '0.75rem', color: (cuotaActual.fechaPactada || cuotaActual.fechaVencimiento || '') < hoy ? '#b91c1c' : 'var(--text-secondary)' }}>
+                                    Debe {formatearMonto(cuotaActual.saldoPendiente, c.moneda)}
+                                    {(cuotaActual.fechaPactada || cuotaActual.fechaVencimiento) && (
+                                      <span> · vto {(cuotaActual.fechaPactada || cuotaActual.fechaVencimiento).split('-').reverse().join('/')}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : totalCuotas > 0 ? (
+                                <span style={{ fontSize: '0.8rem', color: 'var(--success)', fontWeight: 600 }}>
+                                  Plan completo ({totalCuotas}/{totalCuotas})
+                                </span>
+                              ) : (
+                                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Sin plan de cuotas</span>
+                              )}
+                            </td>
                             <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(c.montoTotal, c.moneda)}</td>
+                            <td className="mono" style={{ textAlign: 'right', color: 'var(--success)', fontWeight: 600 }}>
+                              {formatearMonto(c.pagado, c.moneda)}
+                            </td>
                             <td className="mono" style={{ textAlign: 'right', fontWeight: 700, color: c.saldo > 0 ? 'var(--danger)' : 'var(--success)' }}>
                               {formatearMonto(c.saldo, c.moneda)}
                             </td>
                             <td><span className={`badge ${sem.badge}`}>{sem.label}</span></td>
                             <td>
-                              <button className="btn btn-primary btn-sm" onClick={() => abrirModalPago(c)}>
+                              <button className="btn btn-primary btn-sm" onClick={() => abrirModalPago(cobroParaModal)}>
                                 <CreditCard size={13} /> Cobrar
                               </button>
                             </td>
@@ -658,6 +1018,7 @@ export default function CalendarioCobrosView({
           cobros={cobros}
           pagosClientes={pagosClientes}
           cotizaciones={cotizaciones}
+          planesCobro={planesCobro}
           onCerrar={() => setModalPago((prev) => ({ ...prev, abierto: false }))}
           onGuardar={registrarPagos}
         />

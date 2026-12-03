@@ -68,6 +68,8 @@ export function derivarCobrosDesdeCotizaciones(cotizaciones = []) {
       return {
         clave: quote.id,
         cotizacionId: quote.id,
+        codigoTicket: quote.codigoTicket || (quote.id ? String(quote.id).replace(/^COT-/, 'TK-') : ''),
+        clienteId: quote.clienteId || '',
         cliente: quote.cliente || 'Sin cliente',
         concepto: quote.destino || 'Viaje',
         moneda: quote.moneda || 'USD',
@@ -335,7 +337,8 @@ export function imputarPagosPorViaje(cobros = [], pagosClientes = []) {
  */
 export function construirPagosDesdeBorrador(borrador = {}) {
   const {
-    cliente, tipo, cotizacionId, monto, moneda, equivalente,
+    cliente, clienteId = '', tipo, cotizacionId, codigoTicket = '',
+    cuotaId = '', cuotaConcepto = '', monto, moneda, equivalente,
     fecha, medio, numeroOperacion, nota, enCaja, lineasServicio = []
   } = borrador;
   const grupoPagoId = nuevoId('GRUPO');
@@ -357,8 +360,11 @@ export function construirPagosDesdeBorrador(borrador = {}) {
         return {
           ...datosComunes,
           id: nuevoId('COBRO'),
+          clienteId,
           cliente: cliente || 'Sin cliente',
           cotizacionId: '',
+          ventaId: l.cotizacionId || '',
+          codigoTicket: l.codigoTicket || codigoTicket || '',
           itemId: l.itemId || '',
           monto: Number(l.monto) || 0,
           moneda: lineaMoneda,
@@ -366,6 +372,7 @@ export function construirPagosDesdeBorrador(borrador = {}) {
           tipo: 'servicios',
           aplicaciones: [{
             cotizacionId: l.cotizacionId || '',
+            codigoTicket: l.codigoTicket || codigoTicket || '',
             itemId: l.itemId || '',
             concepto: l.concepto || 'Servicio',
             monto: Number(l.monto) || 0,
@@ -381,16 +388,23 @@ export function construirPagosDesdeBorrador(borrador = {}) {
   return [{
     ...datosComunes,
     id: nuevoId('COBRO'),
+    clienteId,
     cliente: cliente || 'Sin cliente',
     cotizacionId: esPaquete ? (cotizacionId || '') : '',
+    ventaId: esPaquete ? (cotizacionId || '') : '',
+    codigoTicket: esPaquete ? (codigoTicket || '') : '',
+    cuotaId: esPaquete ? (cuotaId || '') : '',
+    cuotaConcepto: esPaquete ? (cuotaConcepto || '') : '',
     monto: Number(monto) || 0,
     moneda: moneda || 'USD',
     equivalente: Number(equivalente) || 0,
     tipo: tipo || 'general',
     aplicaciones: esPaquete && cotizacionId ? [{
       cotizacionId,
+      codigoTicket: codigoTicket || '',
+      cuotaId: cuotaId || '',
       itemId: '',
-      concepto: 'Pago de paquete',
+      concepto: cuotaConcepto ? `Pago ${cuotaConcepto}` : 'Pago de paquete',
       monto: Number(monto) || 0,
       moneda: moneda || 'USD',
       equivalente: Number(equivalente) || 0,

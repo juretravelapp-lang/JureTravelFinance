@@ -21,6 +21,7 @@ import {
   MEDIOS_COBRO
 } from '../../services/cobroService';
 import { formatearMonto, hoyISO } from '../../services/calendarioService';
+import { recalcularCuotas, aplicacionesDesdePagos } from '../../services/planCobroService';
 import { useModalA11y } from '../../hooks/useModalA11y';
 
 const TIPOS_COBRO = [
@@ -31,8 +32,12 @@ const TIPOS_COBRO = [
 
 const pagoVacio = () => ({
   cliente: '',
+  clienteId: '',
   tipo: 'general',
   cotizacionId: '',
+  codigoTicket: '',
+  cuotaId: '',
+  cuotaConcepto: '',
   monto: '',
   moneda: 'USD',
   equivalente: '',
@@ -49,8 +54,12 @@ function crearFormInicial(cobro, clienteInicial) {
     return {
       ...base,
       cliente: cobro.cliente,
+      clienteId: cobro.clienteId || '',
       tipo: 'paquete',
       cotizacionId: cobro.cotizacionId,
+      codigoTicket: cobro.codigoTicket || '',
+      cuotaId: cobro.cuotaId || '',
+      cuotaConcepto: cobro.cuotaConcepto || '',
       monto: String(Math.round(Math.max(Number(cobro.saldo) || 0, 0) * 100) / 100),
       moneda: cobro.moneda || 'USD'
     };
@@ -72,6 +81,7 @@ export default function RegistrarCobroModal({
   cobros = [],
   pagosClientes = [],
   cotizaciones = [],
+  planesCobro = [],
   onCerrar,
   onGuardar
 }) {
@@ -111,6 +121,16 @@ export default function RegistrarCobroModal({
     return serviciosPendientesDeCliente(cotizaciones, form.cliente);
   }, [cotizaciones, form.cliente, form.cotizacionId, form.tipo]);
 
+  const cuotasDelViaje = useMemo(() => {
+    if (!form.cotizacionId) return [];
+    const plan = (planesCobro || []).find((p) => p.ventaId === form.cotizacionId);
+    if (!plan || !Array.isArray(plan.cuotas)) return [];
+    const apps = aplicacionesDesdePagos(pagosClientes, form.cotizacionId);
+    return recalcularCuotas(plan.cuotas, apps).filter(
+      (c) => c.estado !== 'dividida' && c.estado !== 'cancelada' && Number(c.saldoPendiente) > 0.005
+    );
+  }, [planesCobro, pagosClientes, form.cotizacionId]);
+
   const borrador = useMemo(() => ({ ...form, lineasServicio: lineas }), [form, lineas]);
   const analisis = useMemo(
     () => analizarRegistroCobro(borrador, { cobros, pagosClientes, cotizaciones }),
@@ -128,10 +148,32 @@ export default function RegistrarCobroModal({
   const cambiarForm = (campo, valor) => {
     setForm((prev) => {
       const next = { ...prev, [campo]: valor };
-      if (campo === 'cliente') next.cotizacionId = '';
+      if (campo === 'cliente') {
+        next.cotizacionId = '';
+        next.codigoTicket = '';
+        next.cuotaId = '';
+        next.cuotaConcepto = '';
+        const matchViaje = cobrosImputados.find((c) => c.cliente === valor);
+        next.clienteId = matchViaje?.clienteId || '';
+      }
       if (campo === 'cotizacionId' && prev.tipo === 'paquete') {
         const viaje = viajesDelCliente.find((c) => c.cotizacionId === valor);
-        if (viaje) next.moneda = viaje.moneda || 'USD';
+        next.cuotaId = '';
+        next.cuotaConcepto = '';
+        if (viaje) {
+          next.moneda = viaje.moneda || 'USD';
+          next.codigoTicket = viaje.codigoTicket || '';
+          next.clienteId = viaje.clienteId || prev.clienteId || '';
+        }
+      }
+      if (campo === 'cuotaId') {
+        const cuota = cuotasDelViaje.find((c) => c.id === valor);
+        if (cuota) {
+          next.cuotaConcepto = cuota.concepto || `Cuota ${cuota.numero}`;
+          next.monto = String(Math.round(Math.max(Number(cuota.saldoPendiente) || 0, 0) * 100) / 100);
+        } else {
+          next.cuotaConcepto = '';
+        }
       }
       return next;
     });
@@ -239,17 +281,31 @@ export default function RegistrarCobroModal({
 
             {form.tipo === 'paquete' && (
               <div>
-                <label htmlFor={`${uid}-viaje`} className="form-label">Viaje que cubre el pago</label>
+                <label htmlFor={`${uid}-viaje`} className="form-label">Viaje / Ticket que cubre el pago</label>
                 <select id={`${uid}-viaje`} className="select-field" value={form.cotizacionId} onChange={(e) => cambiarForm('cotizacionId', e.target.value)}>
                   <option value="">Seleccionar viaje...</option>
                   {viajesDelCliente.map((c) => (
                     <option key={c.cotizacionId} value={c.cotizacionId}>
-                      {c.concepto} — saldo {formatearMonto(c.saldo, c.moneda)}
+                      {c.codigoTicket ? `[${c.codigoTicket}] ` : ''}{c.concepto} — saldo {formatearMonto(c.saldo, c.moneda)}
                     </option>
                   ))}
                 </select>
+                {cuotasDelViaje.length > 0 && (
+                  <div style={{ marginTop: '8px' }}>
+                    <label htmlFor={`${uid}-cuota`} className="form-label">Cuota del plan a imputar</label>
+                    <select id={`${uid}-cuota`} className="select-field" value={form.cuotaId} onChange={(e) => cambiarForm('cuotaId', e.target.value)}>
+                      <option value="">Pago general al viaje (sin cuota específica)</option>
+                      {cuotasDelViaje.map((cuota) => (
+                        <option key={cuota.id} value={cuota.id}>
+                          {cuota.concepto || `Cuota ${cuota.numero}`} · vence {(cuota.fechaPactada || cuota.fechaVencimiento || '').split('-').reverse().join('/')} · saldo {formatearMonto(cuota.saldoPendiente, monedaDelViaje)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 {form.cotizacionId && (
                   <div className="jf-cobro-chips">
+                    {form.codigoTicket && <span className="badge badge-neutral">Ticket {form.codigoTicket}</span>}
                     <span className="badge badge-info">Total {formatearMonto(viajesDelCliente.find((c) => c.cotizacionId === form.cotizacionId)?.montoTotal || 0, monedaDelViaje)}</span>
                     <span className="badge badge-info">Pendiente {formatearMonto(viajesDelCliente.find((c) => c.cotizacionId === form.cotizacionId)?.saldo || 0, monedaDelViaje)}</span>
                   </div>

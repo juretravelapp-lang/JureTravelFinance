@@ -13,7 +13,9 @@ import {
   CreditCard,
   Building2,
   ArrowDownCircle,
-  Users
+  Users,
+  AlertTriangle,
+  ArrowRight
 } from 'lucide-react';
 import CalendarioMensual from '../Calendario/CalendarioMensual';
 import FlujoCajaBSP from './FlujoCajaBSP';
@@ -33,7 +35,9 @@ import {
   totalesPorMoneda,
   claveLiquidacion,
   generarCSVFlujoCaja,
-  cajaPorProveedor
+  cajaPorProveedor,
+  cargarReprogramacionesPagos,
+  guardarReprogramacionesPagos
 } from '../../services/calendarioService';
 
 const MEDIOS_PAGO = ['Transferencia', 'Efectivo', 'Tarjeta', 'Cheque', 'Otro'];
@@ -238,11 +242,64 @@ export default function CalendarioPagosView({
   const [liquidacionActiva, setLiquidacionActiva] = useState(null);
   const [verTodosLosMeses, setVerTodosLosMeses] = useState(false);
   const [moneda, setMoneda] = useState('todas');
+  const [reprogramaciones, setReprogramaciones] = useState(() => cargarReprogramacionesPagos());
+  const [reprogramandoClave, setReprogramandoClave] = useState(null);
+  const [fechaReprogramacion, setFechaReprogramacion] = useState(hoy);
 
   const agenda = useMemo(
-    () => construirAgendaPagos({ cotizaciones, configMensual, pagosTTOOManuales, pagosTTOO }),
-    [cotizaciones, configMensual, pagosTTOOManuales, pagosTTOO]
+    () => construirAgendaPagos({ cotizaciones, configMensual, pagosTTOOManuales, pagosTTOO, reprogramaciones }),
+    [cotizaciones, configMensual, pagosTTOOManuales, pagosTTOO, reprogramaciones]
   );
+
+  const trasladarPagoAFecha = (pago, nuevaFecha, motivo = 'Trasladado por atraso o feriado') => {
+    if (!pago?.clave || !nuevaFecha) return;
+    const next = {
+      ...reprogramaciones,
+      [pago.clave]: {
+        fechaNueva: nuevaFecha,
+        fechaOriginal: pago.fechaVencimientoOriginal || pago.fechaVencimiento || '',
+        motivo,
+        actualizadaEn: hoy
+      }
+    };
+    setReprogramaciones(next);
+    guardarReprogramacionesPagos(next);
+    setReprogramandoClave(null);
+    setVerTodosLosMeses(false);
+    setMes(mesDeISO(nuevaFecha));
+    setDiaSeleccionado(nuevaFecha);
+  };
+
+  const pagosVencidosSinPagar = useMemo(() => {
+    return agenda
+      .filter((p) => {
+        if (p.estado === 'Pagado' || (Number(p.saldo) || 0) <= 0.005) return false;
+        if (!p.fechaVencimiento || p.fechaVencimiento >= hoy) return false;
+        if (filtroProveedor !== 'todos' && p.proveedor !== filtroProveedor) return false;
+        if (moneda !== 'todas' && (p.moneda || 'USD') !== moneda) return false;
+        return true;
+      })
+      .sort((a, b) => a.fechaVencimiento.localeCompare(b.fechaVencimiento));
+  }, [agenda, hoy, filtroProveedor, moneda]);
+
+  const trasladarTodosVencidosAHoy = () => {
+    if (pagosVencidosSinPagar.length === 0) return;
+    const next = { ...reprogramaciones };
+    pagosVencidosSinPagar.forEach((p) => {
+      next[p.clave] = {
+        fechaNueva: hoy,
+        fechaOriginal: p.fechaVencimientoOriginal || p.fechaVencimiento || '',
+        motivo: 'Trasladado a hoy en lote por atraso/feriado',
+        actualizadaEn: hoy
+      };
+    });
+    setReprogramaciones(next);
+    guardarReprogramacionesPagos(next);
+    setReprogramandoClave(null);
+    setVerTodosLosMeses(false);
+    setMes(mesDeISO(hoy));
+    setDiaSeleccionado(hoy);
+  };
 
   const cambiarMes = (nuevoMes) => {
     setVerTodosLosMeses(false);
@@ -382,13 +439,26 @@ export default function CalendarioPagosView({
     return diasConPagosDelMes[0]?.fecha || diaSeleccionado;
   }, [pagosPeriodo, diaSeleccionado, monedaCalendario, diasConPagosDelMes]);
 
-  const _pagosDelDia = pagosPeriodo
-    .filter(
-      (p) =>
-        p.fechaVencimiento === diaEfectivo &&
-        (p.moneda || 'USD') === monedaCalendario
-    )
-    .sort((a, b) => (a.proveedor || '').localeCompare(b.proveedor || ''));
+  const pagosDelDia = useMemo(() => {
+    return agenda
+      .filter((p) => {
+        if (p.fechaVencimiento !== diaSeleccionado) return false;
+        if (filtroProveedor !== 'todos' && p.proveedor !== filtroProveedor) return false;
+        if (moneda !== 'todas' && (p.moneda || 'USD') !== moneda) return false;
+        return true;
+      })
+      .sort((a, b) => (a.proveedor || '').localeCompare(b.proveedor || ''));
+  }, [agenda, diaSeleccionado, filtroProveedor, moneda]);
+
+  const totalesDiaPorMoneda = useMemo(() => {
+    const map = {};
+    pagosDelDia.forEach((p) => {
+      if (p.estado === 'Pagado' || (Number(p.saldo) || 0) <= 0.005) return;
+      const m = p.moneda || 'USD';
+      map[m] = (map[m] || 0) + Math.max(Number(p.saldo) || 0, 0);
+    });
+    return map;
+  }, [pagosDelDia]);
 
   const sinFecha = pagosPeriodo.filter((p) => !p.fechaVencimiento);
 
@@ -596,192 +666,416 @@ export default function CalendarioPagosView({
       </div>
 
 
+      {pagosVencidosSinPagar.length > 0 && (
+        <div
+          style={{
+            marginBottom: '18px',
+            padding: '12px 14px',
+            borderRadius: '10px',
+            border: '1px solid rgba(220, 38, 38, 0.28)',
+            background: 'rgba(254, 242, 242, 0.7)'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <AlertTriangle size={18} color="#dc2626" />
+              <div>
+                <strong style={{ color: '#991b1b' }}>
+                  Pagos a proveedores vencidos sin pagar ({pagosVencidosSinPagar.length})
+                </strong>
+                <div style={{ fontSize: '0.8rem', color: '#7f1d1d' }}>
+                  Obligaciones cuya fecha de pago ya pasó (feriado, fin de semana o atraso). Arrastralas al día de hoy para no perderlas.
+                </div>
+              </div>
+            </div>
+            <button className="btn btn-primary btn-sm" onClick={trasladarTodosVencidosAHoy}>
+              <ArrowRight size={14} /> Trasladar todos a hoy
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {pagosVencidosSinPagar.map((p) => (
+              <div
+                key={p.clave}
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid rgba(220, 38, 38, 0.18)',
+                  borderRadius: '8px',
+                  padding: '8px 12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                  flexWrap: 'wrap'
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <strong>{p.proveedor || 'Sin proveedor'}</strong>
+                    <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                      {p.concepto} · {p.cotizacionId ? (
+                        <button className="jf-link" onClick={() => onAbrirFicha?.(p.cotizacionId, 'pagos')}>
+                          {p.cliente}
+                        </button>
+                      ) : p.cliente}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#b91c1c', marginTop: '2px' }}>
+                    Vencía el {p.fechaVencimiento.split('-').reverse().join('/')}
+                    {p.fechaVencimientoOriginal && p.fechaVencimientoOriginal !== p.fechaVencimiento && (
+                      <span style={{ color: 'var(--text-muted)', marginLeft: '6px' }}>
+                        (original {p.fechaVencimientoOriginal.split('-').reverse().join('/')})
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <strong className="mono" style={{ color: '#991b1b' }}>{formatearMonto(p.saldo, p.moneda)}</strong>
+                  <button className="btn btn-primary btn-sm" onClick={() => setPagoActivo(p)}>
+                    Pagar
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => trasladarPagoAFecha(p, hoy, 'Trasladado a hoy por vencimiento')}
+                  >
+                    <ArrowRight size={13} /> Trasladar a hoy
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      const key = `venc-${p.clave}`;
+                      setReprogramandoClave(reprogramandoClave === key ? null : key);
+                      setFechaReprogramacion(hoy);
+                    }}
+                  >
+                    Otra fecha
+                  </button>
+                </div>
+                {reprogramandoClave === `venc-${p.clave}` && (
+                  <div style={{ width: '100%', display: 'flex', gap: '6px', alignItems: 'center', marginTop: '4px' }}>
+                    <input
+                      type="date"
+                      className="input-field"
+                      style={{ width: 'auto', padding: '4px 8px', fontSize: '0.82rem' }}
+                      value={fechaReprogramacion}
+                      onChange={(e) => setFechaReprogramacion(e.target.value)}
+                    />
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => trasladarPagoAFecha(p, fechaReprogramacion, 'Reprogramado desde vencimientos')}
+                    >
+                      Mover a fecha
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {(vistaActual === 'liquidaciones' || vistaActual === 'calendario') && (
-        <div style={{ marginBottom: '18px' }}>
+        <div className="cal-layout" style={{ marginBottom: '18px' }}>
           <div className="card">
             <CalendarioMensual
               mes={mes}
               onCambiarMes={cambiarMes}
               eventos={eventos}
-              diaSeleccionado={diaEfectivo}
+              diaSeleccionado={diaSeleccionado || diaEfectivo}
               onSeleccionarDia={setDiaSeleccionado}
               moneda={monedaCalendario}
             />
           </div>
-        </div>
-      )}
-{(vistaActual === 'calendario' || vistaActual === 'obligaciones') && (
-        <>
-      {/* Listado con filtros */}
-      <div className="card">
-        <div className="card-header">
-          <div className="card-title-group">
-            <div className="card-icon">
-              <Wallet size={18} />
+          <div className="card">
+            <div className="card-header">
+              <div className="card-title-group">
+                <div className="card-icon"><CalendarClock size={18} /></div>
+                <div>
+                  <h3 className="card-title">Pagos del día</h3>
+                  <p className="card-subtitle">
+                    {diaSeleccionado ? formatFechaLarga(diaSeleccionado) : 'Selecciona un día'}
+                    {pagosDelDia.length > 0 && ` · ${pagosDelDia.length} ${pagosDelDia.length === 1 ? 'obligación' : 'obligaciones'}`}
+                  </p>
+                </div>
+              </div>
+              {Object.keys(totalesDiaPorMoneda).length > 0 && (
+                <span className="pill-badge" style={{ background: 'rgba(13, 148, 136, 0.12)', color: '#0f766e' }}>
+                  A pagar: {Object.entries(totalesDiaPorMoneda).map(([m, tot]) => formatearMonto(tot, m)).join(' + ')}
+                </span>
+              )}
             </div>
-            <div>
-              <h3 className="card-title">Todas las obligaciones</h3>
-              <p className="card-subtitle">
-                {filtrados.length} de {agenda.length} · incluye pagos sin fecha
-              </p>
-            </div>
-          </div>
-
-          <div className="toolbar" style={{ gap: '8px' }}>
-            <div style={{ position: 'relative' }}>
-              <Search
-                size={14}
-                style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
-              />
-              <input
-                className="input-field"
-                style={{ paddingLeft: '30px', minWidth: '190px' }}
-                placeholder="Buscar cliente o concepto…"
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-              />
-            </div>
-            <select
-              className="select-field"
-              value={filtroProveedor}
-              onChange={(e) => setFiltroProveedor(e.target.value)}
-            >
-              <option value="todos">Todos los proveedores</option>
-              {proveedores.map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
-            <select
-              className="select-field"
-              value={filtroEstado}
-              onChange={(e) => setFiltroEstado(e.target.value)}
-            >
-              <option value="todos">Todos los estados</option>
-              <option value="pendiente">Pendiente</option>
-              <option value="parcial">Parcial</option>
-              <option value="vencido">Vencido</option>
-              <option value="pagado">Pagado</option>
-            </select>
-          </div>
-        </div>
-
-        {agenda.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-state-icon">
-              <Wallet size={24} />
-            </div>
-            <h3>Sin pagos a proveedores</h3>
-            <p>
-              Guardá una cotización con servicios activos o agregá un pago manual para
-              empezar a ver tus cuentas a pagar.
-            </p>
-          </div>
-        ) : (
-          <div className="jf-table-wrap">
-            <table className="jf-table">
-              <caption className="sr-only">Detalle financiero</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Proveedor</th>
-                  <th scope="col">Concepto</th>
-                  <th scope="col">Cliente / Cotización</th>
-                  <th scope="col">Vencimiento</th>
-                  <th scope="col" style={{ textAlign: 'right' }}>Total</th>
-                  <th scope="col" style={{ textAlign: 'right' }}>Pagado</th>
-                  <th scope="col" style={{ textAlign: 'right' }}>Saldo</th>
-                  <th scope="col">Estado</th>
-                  <th scope="col" style={{ textAlign: 'right' }}>Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtrados.map((p) => {
-                  const etiqueta = etiquetaEstado(p, hoy);
-                  const abierto = Math.max(p.saldo, 0) > 0.005;
+            {pagosDelDia.length === 0 ? (
+              <div className="empty-state" style={{ padding: '18px 12px' }}>
+                <p>Sin pagos a proveedores programados para este día.</p>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {pagosDelDia.map((p) => {
+                  const pagado = p.estado === 'Pagado' || (Number(p.saldo) || 0) <= 0.005;
                   return (
-                    <tr key={p.clave}>
-                      <td>
-                        <strong>{p.proveedor || '—'}</strong>
-                        {p.origen === 'manual' && (
-                          <span className="badge badge-info" style={{ marginLeft: '6px' }}>manual</span>
-                        )}
-                      </td>
-                      <td style={{ maxWidth: '240px' }}>
-                        <div style={{ fontWeight: 600 }}>{p.concepto}</div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                          {p.seccionLabel}
-                          {p.estadoVuelo ? ` · ${p.estadoVuelo}` : ''}
-                        </div>
-                      </td>
-                      <td>
-                        {p.cotizacionId ? (
-                          <button className="jf-link" onClick={() => onAbrirFicha?.(p.cotizacionId, 'pagos')} title="Ver ficha del viaje">
-                            {p.cliente}
-                          </button>
-                        ) : (
-                          <div>{p.cliente}</div>
-                        )}
-                        {p.cotizacionId && (
-                          <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                            {p.cotizacionId}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <span className={p.fechaVencimiento ? '' : 'badge badge-neutral'}>
-                          {p.fechaVencimiento ? formatFechaLarga(p.fechaVencimiento) : 'Sin fecha'}
-                        </span>
-                      </td>
-                      <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(p.montoTotal, p.moneda)}</td>
-                      <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>
-                        {formatearMonto(p.pagado, p.moneda)}
-                      </td>
-                      <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
-                        {formatearMonto(Math.max(p.saldo, 0), p.moneda)}
-                      </td>
-                      <td>
-                        <span className={`badge ${etiqueta.badge}`}>{etiqueta.texto}</span>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                          <button
-                            className="btn btn-outline btn-sm"
-                            onClick={() => setPagoActivo(p)}
-                            disabled={!abierto}
-                            title={abierto ? 'Registrar pago' : 'Ya está pago'}
-                          >
-                            <CreditCard size={13} />
-                            <span>Pagar</span>
-                          </button>
-                          {p.origen === 'manual' && (
-                            <button
-                              className="btn btn-danger btn-sm btn-icon-only"
-                              onClick={() => setPagoAEliminar({ tipo: 'manual', id: p.manualId })}
-                              title="Eliminar pago manual"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                    <div key={p.clave} className="row-soft">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <strong>{p.proveedor || 'Sin proveedor'}</strong>
+                          {pagado ? (
+                            <span className="pill-badge" style={{ background: 'rgba(16, 185, 129, 0.14)', color: '#047857', fontSize: '0.72rem' }}>Pagado</span>
+                          ) : p.fechaVencimiento && p.fechaVencimiento < hoy ? (
+                            <span className="pill-badge" style={{ background: 'rgba(220, 38, 38, 0.12)', color: '#b91c1c', fontSize: '0.72rem' }}>Vencido</span>
+                          ) : p.reprogramado ? (
+                            <span className="pill-badge" style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#b45309', fontSize: '0.72rem' }}>Trasladado</span>
+                          ) : (
+                            <span className="pill-badge" style={{ background: 'rgba(37, 99, 235, 0.12)', color: '#1d4ed8', fontSize: '0.72rem' }}>Pendiente</span>
                           )}
                         </div>
-                      </td>
-                    </tr>
+                        <strong className="mono">{formatearMonto(pagado ? p.montoTotal : p.saldo, p.moneda)}</strong>
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        {p.concepto} · {p.cotizacionId ? (
+                          <button className="jf-link" onClick={() => onAbrirFicha?.(p.cotizacionId, 'pagos')}>
+                            {p.cliente}
+                          </button>
+                        ) : p.cliente}
+                        {p.fechaVencimientoOriginal && p.fechaVencimientoOriginal !== p.fechaVencimiento && (
+                          <span style={{ marginLeft: '6px', color: '#b45309' }}>
+                            (orig. {p.fechaVencimientoOriginal.split('-').reverse().join('/')})
+                          </span>
+                        )}
+                      </div>
+                      {!pagado && (
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'center' }}>
+                          <button className="btn btn-primary btn-sm" onClick={() => setPagoActivo(p)}>
+                            Pagar
+                          </button>
+                          {p.fechaVencimiento !== hoy && (
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => trasladarPagoAFecha(p, hoy, 'Trasladado al día actual')}
+                              title="Mover esta obligación impaga al día de hoy"
+                            >
+                              <ArrowRight size={13} /> Trasladar a hoy
+                            </button>
+                          )}
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setReprogramandoClave(reprogramandoClave === p.clave ? null : p.clave);
+                              setFechaReprogramacion(hoy);
+                            }}
+                          >
+                            Mover fecha
+                          </button>
+                        </div>
+                      )}
+                      {reprogramandoClave === p.clave && (
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '8px', flexWrap: 'wrap' }}>
+                          <input
+                            type="date"
+                            className="input-field"
+                            style={{ width: 'auto', padding: '4px 8px', fontSize: '0.82rem' }}
+                            value={fechaReprogramacion}
+                            onChange={(e) => setFechaReprogramacion(e.target.value)}
+                          />
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => trasladarPagoAFecha(p, fechaReprogramacion, 'Reprogramado desde calendario')}
+                          >
+                            Confirmar
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            )}
           </div>
-        )}
+        </div>
+      )}
+      {(vistaActual === 'calendario' || vistaActual === 'obligaciones') && (
+        <>
+          {/* Listado con filtros */}
+          <div className="card">
+            <div className="card-header">
+              <div className="card-title-group">
+                <div className="card-icon">
+                  <Wallet size={18} />
+                </div>
+                <div>
+                  <h3 className="card-title">Todas las obligaciones</h3>
+                  <p className="card-subtitle">
+                    {filtrados.length} de {agenda.length} · incluye pagos sin fecha
+                  </p>
+                </div>
+              </div>
 
-        {sinFecha.length > 0 && (
-          <div className="row-soft is-alert" style={{ marginTop: '16px', display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <Info size={16} style={{ color: 'var(--warning)' }} />
-            <span style={{ fontSize: '0.82rem' }}>
-              Hay <strong>{sinFecha.length}</strong> obligación(es) sin fecha de vencimiento. Completá
-              el vencimiento en la oferta o, si es un aéreo, configurá los bloques BSP del
-              proveedor para el mes de emisión.
-            </span>
+              <div className="toolbar" style={{ gap: '8px' }}>
+                <div style={{ position: 'relative' }}>
+                  <Search
+                    size={14}
+                    style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    className="input-field"
+                    style={{ paddingLeft: '30px', minWidth: '190px' }}
+                    placeholder="Buscar cliente o concepto…"
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                  />
+                </div>
+                <select
+                  className="select-field"
+                  value={filtroProveedor}
+                  onChange={(e) => setFiltroProveedor(e.target.value)}
+                >
+                  <option value="todos">Todos los proveedores</option>
+                  {proveedores.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                <select
+                  className="select-field"
+                  value={filtroEstado}
+                  onChange={(e) => setFiltroEstado(e.target.value)}
+                >
+                  <option value="todos">Todos los estados</option>
+                  <option value="pendiente">Pendiente</option>
+                  <option value="parcial">Parcial</option>
+                  <option value="vencido">Vencido</option>
+                  <option value="pagado">Pagado</option>
+                </select>
+              </div>
+            </div>
+
+            {agenda.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-state-icon">
+                  <Wallet size={24} />
+                </div>
+                <h3>Sin pagos a proveedores</h3>
+                <p>
+                  Guardá una cotización con servicios activos o agregá un pago manual para
+                  empezar a ver tus cuentas a pagar.
+                </p>
+              </div>
+            ) : (
+              <div className="jf-table-wrap">
+                <table className="jf-table">
+                  <caption className="sr-only">Detalle financiero</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Proveedor</th>
+                      <th scope="col">Concepto</th>
+                      <th scope="col">Cliente / Cotización</th>
+                      <th scope="col">Vencimiento</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Total</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Pagado</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Saldo</th>
+                      <th scope="col">Estado</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtrados.map((p) => {
+                      const etiqueta = etiquetaEstado(p, hoy);
+                      const abierto = Math.max(p.saldo, 0) > 0.005;
+                      return (
+                        <tr key={p.clave}>
+                          <td>
+                            <strong>{p.proveedor || '—'}</strong>
+                            {p.origen === 'manual' && (
+                              <span className="badge badge-info" style={{ marginLeft: '6px' }}>manual</span>
+                            )}
+                          </td>
+                          <td style={{ maxWidth: '240px' }}>
+                            <div style={{ fontWeight: 600 }}>{p.concepto}</div>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                              {p.seccionLabel}
+                              {p.estadoVuelo ? ` · ${p.estadoVuelo}` : ''}
+                            </div>
+                          </td>
+                          <td>
+                            {p.cotizacionId ? (
+                              <button className="jf-link" onClick={() => onAbrirFicha?.(p.cotizacionId, 'pagos')} title="Ver ficha del viaje">
+                                {p.cliente}
+                              </button>
+                            ) : (
+                              <div>{p.cliente}</div>
+                            )}
+                            {p.cotizacionId && (
+                              <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                {p.cotizacionId}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className={p.fechaVencimiento ? '' : 'badge badge-neutral'}>
+                              {p.fechaVencimiento ? formatFechaLarga(p.fechaVencimiento) : 'Sin fecha'}
+                            </span>
+                            {p.fechaVencimientoOriginal && p.fechaVencimientoOriginal !== p.fechaVencimiento && (
+                              <div style={{ fontSize: '0.72rem', color: '#b45309' }}>
+                                orig. {p.fechaVencimientoOriginal.split('-').reverse().join('/')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(p.montoTotal, p.moneda)}</td>
+                          <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>
+                            {formatearMonto(p.pagado, p.moneda)}
+                          </td>
+                          <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                            {formatearMonto(Math.max(p.saldo, 0), p.moneda)}
+                          </td>
+                          <td>
+                            <span className={`badge ${etiqueta.badge}`}>{etiqueta.texto}</span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
+                              {abierto && p.fechaVencimiento && p.fechaVencimiento < hoy && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => trasladarPagoAFecha(p, hoy, 'Trasladado a hoy desde tabla')}
+                                  title="Trasladar pago vencido a hoy"
+                                >
+                                  <ArrowRight size={13} /> A hoy
+                                </button>
+                              )}
+                              <button
+                                className="btn btn-outline btn-sm"
+                                onClick={() => setPagoActivo(p)}
+                                disabled={!abierto}
+                                title={abierto ? 'Registrar pago' : 'Ya está pago'}
+                              >
+                                <CreditCard size={13} />
+                                <span>Pagar</span>
+                              </button>
+                              {p.origen === 'manual' && (
+                                <button
+                                  className="btn btn-danger btn-sm btn-icon-only"
+                                  onClick={() => setPagoAEliminar({ tipo: 'manual', id: p.manualId })}
+                                  title="Eliminar pago manual"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {sinFecha.length > 0 && (
+              <div className="row-soft is-alert" style={{ marginTop: '16px', display: 'flex', gap: '10px', alignItems: 'center' }}>
+                <Info size={16} style={{ color: 'var(--warning)' }} />
+                <span style={{ fontSize: '0.82rem' }}>
+                  Hay <strong>{sinFecha.length}</strong> obligación(es) sin fecha de vencimiento. Completá
+                  el vencimiento en la oferta o, si es un aéreo, configurá los bloques BSP del
+                  proveedor para el mes de emisión.
+                </span>
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
         </>
       )}
@@ -1046,110 +1340,110 @@ export default function CalendarioPagosView({
           />
 
           <div className="card" style={{ marginTop: '18px' }}>
-          <div className="card-header">
-            <div className="card-title-group">
-              <div className="card-icon">
-                <Building2 size={18} />
+            <div className="card-header">
+              <div className="card-title-group">
+                <div className="card-icon">
+                  <Building2 size={18} />
+                </div>
+                <div>
+                  <h3 className="card-title">Liquidación por proveedor y fecha de pago</h3>
+                  <p className="card-subtitle">
+                    Todo lo emitido en un bloque se paga junto en la fecha que fija el proveedor
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="card-title">Liquidación por proveedor y fecha de pago</h3>
-                <p className="card-subtitle">
-                  Todo lo emitido en un bloque se paga junto en la fecha que fija el proveedor
+              <span className="badge badge-info">
+                {liquidacionesFiltradas.length} {liquidacionesFiltradas.length === 1 ? 'bloque' : 'bloques'}
+              </span>
+            </div>
+
+            {liquidacionesFiltradas.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-state-icon">
+                  <Building2 size={24} />
+                </div>
+                <h3>Sin liquidaciones</h3>
+                <p>
+                  Guardá cotizaciones con servicios activos o cargá los bloques mensuales de cada
+                  proveedor para ver sus liquidaciones.
                 </p>
               </div>
-            </div>
-            <span className="badge badge-info">
-              {liquidacionesFiltradas.length} {liquidacionesFiltradas.length === 1 ? 'bloque' : 'bloques'}
-            </span>
-          </div>
-
-          {liquidacionesFiltradas.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-state-icon">
-                <Building2 size={24} />
-              </div>
-              <h3>Sin liquidaciones</h3>
-              <p>
-                Guardá cotizaciones con servicios activos o cargá los bloques mensuales de cada
-                proveedor para ver sus liquidaciones.
-              </p>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {liquidacionesFiltradas.map((liq) => {
-                const etiqueta = etiquetaEstado(liq, hoy);
-                const abierto = Math.max(liq.saldo, 0) > 0.005;
-                return (
-                  <div
-                    key={liq.clave}
-                    className="row-soft"
-                    style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: '0.95rem' }}>{liq.proveedor}</strong>
-                        <span className="badge badge-neutral">
-                          {liq.fechaVencimiento ? `Vence ${formatFechaLarga(liq.fechaVencimiento)}` : 'Sin fecha'}
-                        </span>
-                        {liq.rangoCorto && (
-                          <span className="badge badge-info" title={liq.rangoBSP}>
-                            BSP {liq.rangoCorto}
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {liquidacionesFiltradas.map((liq) => {
+                  const etiqueta = etiquetaEstado(liq, hoy);
+                  const abierto = Math.max(liq.saldo, 0) > 0.005;
+                  return (
+                    <div
+                      key={liq.clave}
+                      className="row-soft"
+                      style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.95rem' }}>{liq.proveedor}</strong>
+                          <span className="badge badge-neutral">
+                            {liq.fechaVencimiento ? `Vence ${formatFechaLarga(liq.fechaVencimiento)}` : 'Sin fecha'}
                           </span>
-                        )}
-                        <span className={`badge ${etiqueta.badge}`}>{etiqueta.texto}</span>
+                          {liq.rangoCorto && (
+                            <span className="badge badge-info" title={liq.rangoBSP}>
+                              BSP {liq.rangoCorto}
+                            </span>
+                          )}
+                          <span className={`badge ${etiqueta.badge}`}>{etiqueta.texto}</span>
+                        </div>
+                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                          {liq.cantidad} {liq.cantidad === 1 ? 'obligación' : 'obligaciones'}
+                        </span>
                       </div>
-                      <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                        {liq.cantidad} {liq.cantidad === 1 ? 'obligación' : 'obligaciones'}
-                      </span>
-                    </div>
 
-                    {liq.rangoBSP && (
-                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                        {liq.rangoBSP}
-                      </div>
-                    )}
+                      {liq.rangoBSP && (
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                          {liq.rangoBSP}
+                        </div>
+                      )}
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
-                      <div>
-                        <div className="metric-label">Total del bloque</div>
-                        <strong className="mono">{formatearMonto(liq.montoTotal, liq.moneda)}</strong>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
+                        <div>
+                          <div className="metric-label">Total del bloque</div>
+                          <strong className="mono">{formatearMonto(liq.montoTotal, liq.moneda)}</strong>
+                        </div>
+                        <div>
+                          <div className="metric-label">Pagado</div>
+                          <strong className="mono" style={{ color: 'var(--success)' }}>
+                            {formatearMonto(liq.pagado, liq.moneda)}
+                          </strong>
+                        </div>
+                        <div>
+                          <div className="metric-label">Saldo</div>
+                          <strong className="mono" style={{ color: abierto ? 'var(--danger)' : 'var(--success)' }}>
+                            {formatearMonto(Math.max(liq.saldo, 0), liq.moneda)}
+                          </strong>
+                        </div>
                       </div>
-                      <div>
-                        <div className="metric-label">Pagado</div>
-                        <strong className="mono" style={{ color: 'var(--success)' }}>
-                          {formatearMonto(liq.pagado, liq.moneda)}
-                        </strong>
-                      </div>
-                      <div>
-                        <div className="metric-label">Saldo</div>
-                        <strong className="mono" style={{ color: abierto ? 'var(--danger)' : 'var(--success)' }}>
-                          {formatearMonto(Math.max(liq.saldo, 0), liq.moneda)}
-                        </strong>
+
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => setLiquidacionActiva(liq)}
+                          disabled={!abierto || !liq.esConsolidable}
+                          title={
+                            !liq.esConsolidable
+                              ? 'Sin fecha de vencimiento: completá la configuración mensual del proveedor'
+                              : abierto
+                                ? 'Registrar pago del bloque'
+                                : 'Ya está pago'
+                          }
+                        >
+                          <CreditCard size={14} />
+                          <span>Registrar pago del bloque</span>
+                        </button>
                       </div>
                     </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={() => setLiquidacionActiva(liq)}
-                        disabled={!abierto || !liq.esConsolidable}
-                        title={
-                          !liq.esConsolidable
-                            ? 'Sin fecha de vencimiento: completá la configuración mensual del proveedor'
-                            : abierto
-                              ? 'Registrar pago del bloque'
-                              : 'Ya está pago'
-                        }
-                      >
-                        <CreditCard size={14} />
-                        <span>Registrar pago del bloque</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -1226,7 +1520,8 @@ export default function CalendarioPagosView({
         <RegistrarPagoModal
           pago={pagoActivo}
           onClose={() => setPagoActivo(null)}
-          onRegistrarPago={onRegistrarPago}        />
+          onRegistrarPago={onRegistrarPago}
+        />
       )}
 
       <ConfirmDialog

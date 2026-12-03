@@ -172,6 +172,8 @@ export default function PlanCobrosView({
   const crearPlan = () => {
     if (!ventaSel || !venta || plan) return;
     const nuevo = crearPlanVacio(ventaSel, totalVenta, moneda, {
+      clienteId: venta.clienteId || '',
+      codigoTicket: venta.codigoTicket || (venta.id ? String(venta.id).replace(/^COT-/, 'TK-') : ''),
       clienteNombre: venta.cliente || '',
       destino: venta.destino || '',
       notas: notasPlan.trim()

@@ -228,6 +228,8 @@ function pagoDesdeItem(quote, item, configMensual) {
     clavesAlias,
     origen: 'auto',
     cotizacionId: quote.id,
+    codigoTicket: quote.codigoTicket || (quote.id ? String(quote.id).replace(/^COT-/, 'TK-') : ''),
+    clienteId: quote.clienteId || '',
     cliente: quote.cliente || 'Sin cliente',
     pax: quote.pax || 1,
     pasajeros: Array.isArray(quote.pasajeros)
@@ -236,6 +238,7 @@ function pagoDesdeItem(quote, item, configMensual) {
     destino: quote.destino || '',
     seccion: item.tipo,
     seccionLabel: SECCION_LABEL[item.tipo] || item.tipo,
+    proveedorId: item.proveedorId || '',
     proveedor: item.proveedor || '',
     concepto: item.nombre || SECCION_LABEL[item.tipo] || item.tipo,
     fechaEmision: fechaOperacion,
@@ -310,6 +313,28 @@ function aplicarPagos(pago, registros) {
   return result;
 }
 
+const STORAGE_REPROGRAMACIONES_PAGOS = 'jure_reprogramaciones_pagos_ttoo_v1';
+
+export function cargarReprogramacionesPagos() {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(STORAGE_REPROGRAMACIONES_PAGOS);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function guardarReprogramacionesPagos(mapa = {}) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(STORAGE_REPROGRAMACIONES_PAGOS, JSON.stringify(mapa || {}));
+  } catch (e) {
+    console.error('Error saving reprogramaciones pagos', e);
+  }
+}
+
 /**
  * Agenda completa de pagos a TTOOs: automáticos + manuales, con pagos aplicados.
  */
@@ -317,7 +342,8 @@ export function construirAgendaPagos({
   cotizaciones = [],
   configMensual = [],
   pagosTTOOManuales = [],
-  pagosTTOO = []
+  pagosTTOO = [],
+  reprogramaciones
 } = {}) {
   const automaticos = derivarPagosDesdeCotizaciones(cotizaciones, configMensual);
   const manuales = (pagosTTOOManuales || []).map(pagoDesdeManual);
@@ -337,9 +363,22 @@ export function construirAgendaPagos({
     pagosPorClave[clave].push(registro);
   });
 
-  return [...automaticos, ...manuales].map((pago) =>
-    aplicarPagos(pago, pagosPorClave[pago.clave] || [])
-  );
+  const reprogMap = reprogramaciones !== undefined ? (reprogramaciones || {}) : cargarReprogramacionesPagos();
+
+  return [...automaticos, ...manuales].map((pago) => {
+    const aplicado = aplicarPagos(pago, pagosPorClave[pago.clave] || []);
+    const rep = reprogMap[aplicado.clave];
+    if (rep?.fechaNueva) {
+      return {
+        ...aplicado,
+        fechaVencimientoOriginal: aplicado.fechaVencimientoOriginal || rep.fechaOriginal || aplicado.fechaVencimiento || '',
+        fechaVencimiento: rep.fechaNueva,
+        reprogramado: true,
+        motivoReprogramacion: rep.motivo || ''
+      };
+    }
+    return aplicado;
+  });
 }
 
 /** Totales para las tarjetas de métricas. */

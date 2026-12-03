@@ -110,6 +110,25 @@
   margin-top: 5px;
 }
 
+.jf-sab-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.jf-sab-check input[type="checkbox"] {
+  accent-color: var(--primary);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .jf-sab-resumen {
   position: sticky;
   bottom: 0;

@@ -5,16 +5,25 @@ import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import CotizadorView from './components/Cotizador/CotizadorView';
 import HistorialView from './components/Historial/HistorialView';
+import AuditoriaView from './components/Historial/AuditoriaView';
 import DriveView from './components/DriveViewer/DriveView';
 import OperadoresView from './components/Operadores/OperadoresView';
 import DashboardView from './components/Dashboard/DashboardView';
 import DriveConfigModal from './components/Configuracion/DriveConfigModal';
 import ConfiguracionMensualView from './components/Configuracion/ConfiguracionMensualView';
+import ConfiguracionGeneralView from './components/Configuracion/ConfiguracionGeneralView';
 import CalendarioPagosView from './components/Cobranzas/CalendarioPagosView';
 import CalendarioCobrosView from './components/Cobranzas/CalendarioCobrosView';
+import CuentaCorrienteClientesView from './components/Cobranzas/CuentaCorrienteClientesView';
+import PlanCobrosView from './components/Cobranzas/PlanCobrosView';
+import CuentaCorrienteProveedoresView from './components/Cobranzas/CuentaCorrienteProveedoresView';
+import ClientesView from './components/Clientes/ClientesView';
+import AlertasView from './components/Alertas/AlertasView';
+import ReportesView from './components/Reportes/ReportesView';
 import ConfirmDialog from './components/Common/ConfirmDialog';
 import FichaViaje from './components/FichaViaje/FichaViaje';
-import { STORAGE_KEY_QUOTES, STORAGE_KEY_OPERADORES, STORAGE_KEY_COBROS_CLIENTES, STORAGE_KEY_THEME } from './config/storage';
+import { STORAGE_KEY_QUOTES, STORAGE_KEY_OPERADORES, STORAGE_KEY_COBROS_CLIENTES, STORAGE_KEY_CLIENTES, STORAGE_KEY_PLANES_COBRO, STORAGE_KEY_THEME } from './config/storage';
+import { cargarClientes, guardarClientes, clientesDesdeCotizaciones } from './services/clientesService';
 
 import { INITIAL_COTIZACIONES, INITIAL_OPERADORES, INITIAL_CONFIGURACION_MENSUAL } from './data/initialData';
 import {
@@ -197,6 +206,28 @@ export default function App() {
     return INITIAL_OPERADORES;
   });
 
+  // Clientes: ficha formal. Se sincroniza suavemente con los clientes que
+  // aparecen en las cotizaciones guardadas.
+  const [clientes, setClientes] = useState(() => {
+    const cargados = cargarClientes();
+    if (cargados.length > 0) return cargados;
+    return [];
+  });
+
+  // Planes de cobro con cuotas variables por venta.
+  const [planesCobro, setPlanesCobro] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_PLANES_COBRO);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.error('Error loading planes cobro', e);
+    }
+    return [];
+  });
+
   // Selected client for Drive view
   // Se inicializa con el primer cliente real de las cotizaciones guardadas,
   // nunca con un nombre de ejemplo quemado en el código.
@@ -318,6 +349,37 @@ export default function App() {
       console.error('Error saving operadores', e);
     }
   }, [operadores]);
+
+  // Persistir clientes en localStorage.
+  useEffect(() => {
+    try {
+      guardarClientes(clientes);
+    } catch (e) {
+      console.error('Error saving clientes', e);
+    }
+  }, [clientes]);
+
+  // Persistir planes de cobro en localStorage.
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_PLANES_COBRO, JSON.stringify(planesCobro));
+    } catch (e) {
+      console.error('Error saving planes cobro', e);
+    }
+  }, [planesCobro]);
+
+  // Sincronización suave: asegurar que los clientes que aparecen en cotizaciones
+  // existan en la ficha de clientes (sin duplicar).
+  useEffect(() => {
+    const derivados = clientesDesdeCotizaciones(cotizaciones);
+    if (derivados.length === 0) return;
+    setClientes((prev) => {
+      const nombres = new Set(prev.map((c) => (c.nombre || '').trim().toLowerCase()));
+      const nuevos = derivados.filter((d) => !nombres.has(d.nombre.trim().toLowerCase()));
+      if (nuevos.length === 0) return prev;
+      return [...prev, ...nuevos];
+    });
+  }, [cotizaciones]);
 
   const handleAgregarOperador = (nuevo) => {
     if (!nuevo) return;
@@ -667,6 +729,14 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'planCobros' && (
+            <PlanCobrosView
+              cotizaciones={cotizaciones}
+              pagosClientes={pagosClientes}
+              onRegistrarCobro={handleRegistrarCobroCliente}
+            />
+          )}
+
           {activeTab === 'configMensual' && (
             <ConfiguracionMensualView
               configMensual={configMensual}
@@ -680,6 +750,63 @@ export default function App() {
             <div style={{ maxWidth: '960px', margin: '0 auto', padding: '10px 0' }}>
               <DriveConfigModal onClose={() => setActiveTab('drive')} />
             </div>
+          )}
+
+          {activeTab === 'clientes' && (
+            <ClientesView
+              clientes={clientes}
+              setCotizaciones={setCotizaciones}
+              onPersistClientes={setClientes}
+              cotizaciones={cotizaciones}
+            />
+          )}
+
+          {activeTab === 'ccClientes' && (
+            <CuentaCorrienteClientesView
+              clientes={clientes}
+              cotizaciones={cotizaciones}
+              pagosClientes={pagosClientes}
+            />
+          )}
+
+          {activeTab === 'ccProveedores' && (
+            <CuentaCorrienteProveedoresView
+              operadores={operadores}
+              cotizaciones={cotizaciones}
+              configMensual={configMensual}
+              pagosTTOO={pagosTTOO}
+              pagosTTOOManuales={pagosTTOOManuales}
+            />
+          )}
+
+          {activeTab === 'alertas' && (
+            <AlertasView
+              cotizaciones={cotizaciones}
+              configMensual={configMensual}
+              pagosTTOO={pagosTTOO}
+              pagosTTOOManuales={pagosTTOOManuales}
+              pagosClientes={pagosClientes}
+            />
+          )}
+
+          {activeTab === 'reportes' && (
+            <ReportesView
+              cotizaciones={cotizaciones}
+              clientes={clientes}
+              operadores={operadores}
+              pagosClientes={pagosClientes}
+              pagosTTOO={pagosTTOO}
+              pagosTTOOManuales={pagosTTOOManuales}
+              configMensual={configMensual}
+            />
+          )}
+
+          {activeTab === 'configGeneral' && (
+            <ConfiguracionGeneralView />
+          )}
+
+          {activeTab === 'auditoria' && (
+            <AuditoriaView />
           )}
         </main>
       </div>

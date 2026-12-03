@@ -6,13 +6,20 @@ import {
   FolderOpen,
   Building2,
   BarChart3,
+  FileText,
   ChevronLeft,
   ChevronRight,
   Plane,
   HardDrive,
   CalendarClock,
   Wallet,
-  HandCoins
+  HandCoins,
+  Calendar,
+  Users,
+  Bell,
+  Settings,
+  ShieldCheck,
+  BookOpen
 } from 'lucide-react';
 
 // Agrupación funcional de la navegación
@@ -22,6 +29,7 @@ const NAV_GROUPS = [
     items: [
       { id: 'cotizador', label: 'Cotizador de Viajes', icon: Calculator },
       { id: 'historial', label: 'Historial de Cotizaciones', icon: History },
+      { id: 'clientes', label: 'Clientes', icon: Users },
       { id: 'drive', label: 'Expedientes & Drive', icon: FolderOpen }
     ]
   },
@@ -29,20 +37,27 @@ const NAV_GROUPS = [
     label: 'Cobranzas y Pagos',
     items: [
       { id: 'pagosTTOO', label: 'Calendario de Pagos', icon: Wallet },
-      { id: 'cobros', label: 'Calendario de Cobros', icon: HandCoins }
+      { id: 'cobros', label: 'Calendario de Cobros', icon: HandCoins },
+      { id: 'planCobros', label: 'Plan de Cobros', icon: Calendar },
+      { id: 'ccClientes', label: 'C/C Clientes', icon: BookOpen },
+      { id: 'ccProveedores', label: 'C/C Proveedores', icon: Building2 }
     ]
   },
   {
     label: 'Análisis',
     items: [
-      { id: 'dashboard', label: 'Métricas & Ganancias', icon: BarChart3 }
+      { id: 'dashboard', label: 'Métricas & Ganancias', icon: BarChart3 },
+      { id: 'alertas', label: 'Alertas', icon: Bell },
+      { id: 'reportes', label: 'Reportes', icon: FileText }
     ]
   },
   {
     label: 'Configuración',
     items: [
       { id: 'configMensual', label: 'Configuración Mensual TTOs', icon: CalendarClock },
-      { id: 'operadores', label: 'Proveedores TTOO', icon: Building2 }
+      { id: 'operadores', label: 'Proveedores TTOO', icon: Building2 },
+      { id: 'configGeneral', label: 'Configuración General', icon: Settings },
+      { id: 'auditoria', label: 'Auditoría', icon: ShieldCheck }
     ]
   }
 ];

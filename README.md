@@ -125,3 +125,5 @@ por bloque y las confirmaciones accesibles para borrados. Las claves de
 almacenamiento están unificadas en `src/config/storage.js` (v2). Quedan como
 mejoras pendientes un tarifario por ruta y una suite de tests unitarios con
 Vitest para `ttoService` / `calendarioService`.
+
+# JureTravelFinance

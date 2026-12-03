@@ -36,7 +36,8 @@ import {
   proveedorIdDe,
   nombreProveedorDe
 } from '../../../services/serviciosService';
-import { hoyISO } from '../../../services/calendarioService';
+import { hoyISO, formatFechaLarga } from '../../../services/calendarioService';
+import { getBloqueBSP } from '../../../services/ttoService';
 
 const PASOS = [
   { id: 'sabanas', label: '1. Sabanas por proveedor' },
@@ -58,27 +59,22 @@ const CONDICIONES = [
   { value: 'no_reembolsable', label: 'No reembolsable' }
 ];
 
-const IMPUESTOS = [
-  { value: 'incluidos', label: 'Impuestos incluidos' },
-  { value: 'neto', label: 'Neto (sin impuestos)' }
-];
-
 const ESTADOS = ['Borrador', 'Enviada', 'Aceptada', 'Pagada', 'Vencida'];
 
 const nuevoId = (prefijo) => `${prefijo}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4).toString(36)}`;
 
 function lineaVacia(tipo = 'aereo') {
+  const hoy = hoyISO();
   return {
     id: nuevoId('lin'),
     ofertaId: nuevoId('of'),
     tipo,
     descripcion: '',
     monto: '',
-    vigencia: '',
     condicion: 'reembolsable',
-    impuestos: 'incluidos',
     vencimientoPago: '',
-    fechaEmision: '',
+    basadoEnConfigVtoTTOO: false,
+    fechaEmision: hoy,
     fechaReserva: ''
   };
 }
@@ -114,7 +110,8 @@ function sabanasDesdeQuote(quote) {
         descripcion: item.nombre || '',
         monto: Number(oferta.costo) || 0,
         vencimientoPago: oferta.vencimientoTTOO || '',
-        fechaEmision: item.fechaEmision || '',
+        basadoEnConfigVtoTTOO: !oferta.vencimientoTTOO && item.reglaVencimiento === 'bsp',
+        fechaEmision: item.fechaEmision || hoyISO(),
         fechaReserva: item.fechaReserva || ''
       });
     });
@@ -261,7 +258,7 @@ export default function CotizadorSabanas({
         proveedorId: s.proveedorId,
         proveedor: s.proveedor,
         costo: redondear(Number(l.monto) || 0),
-        vencimientoTTOO: l.vencimientoPago || '',
+        vencimientoTTOO: l.basadoEnConfigVtoTTOO ? '' : (l.vencimientoPago || ''),
         politicaReembolso: l.condicion === 'no_reembolsable' ? 'No reembolsable' : 'Reembolsable',
         esBasePresupuesto: false
       }));
@@ -278,7 +275,9 @@ export default function CotizadorSabanas({
         estadoReserva: tipo !== 'aereo' ? 'Reservado' : undefined,
         fechaEmision: linea.fechaEmision || '',
         fechaReserva: linea.fechaReserva || '',
-        reglaVencimiento: tipo === 'aereo' ? 'bsp' : 'semanaAntesViaje',
+        reglaVencimiento: linea.basadoEnConfigVtoTTOO
+          ? 'bsp'
+          : (tipo === 'aereo' ? 'bsp' : 'semanaAntesViaje'),
         tramos: []
       };
     });
@@ -494,6 +493,12 @@ export default function CotizadorSabanas({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {sabana.lineas.map((linea) => {
                         const Icono = ICONO_TIPO[linea.tipo] || Sparkles;
+                        const fechaBaseConfig = linea.tipo === 'aereo'
+                          ? linea.fechaEmision
+                          : (linea.fechaReserva || linea.fechaEmision);
+                        const bloqueConfig = linea.basadoEnConfigVtoTTOO && fechaBaseConfig
+                          ? getBloqueBSP(configMensual, sabana.proveedor, fechaBaseConfig)
+                          : null;
                         return (
                           <div className="jf-sab-linea" key={linea.id}>
                             <div className="jf-sab-linea-cab">
@@ -511,7 +516,11 @@ export default function CotizadorSabanas({
                                   className="select-field"
                                   value={linea.tipo}
                                   onChange={(e) => {
-                                    cambiarLinea(sabana.id, linea.id, 'tipo', e.target.value);
+                                    const nuevoTipo = e.target.value;
+                                    cambiarLinea(sabana.id, linea.id, 'tipo', nuevoTipo);
+                                    if (nuevoTipo === 'aereo' && !linea.fechaEmision) {
+                                      cambiarLinea(sabana.id, linea.id, 'fechaEmision', hoyISO());
+                                    }
                                     setSeleccion((prev) => {
                                       const copia = { ...prev };
                                       delete copia[linea.tipo];
@@ -532,7 +541,7 @@ export default function CotizadorSabanas({
                                 />
                               </div>
                               <div>
-                                <label className="form-label">Precio total (USD)</label>
+                                <label className="form-label">Precio neto proveedor (USD)</label>
                                 <input
                                   type="number"
                                   min="0"
@@ -542,15 +551,6 @@ export default function CotizadorSabanas({
                                   value={linea.monto}
                                   onChange={(e) => cambiarLinea(sabana.id, linea.id, 'monto', e.target.value)}
                                   placeholder="0.00"
-                                />
-                              </div>
-                              <div>
-                                <label className="form-label">Vigencia de la cotización</label>
-                                <input
-                                  type="date"
-                                  className="input-field"
-                                  value={linea.vigencia}
-                                  onChange={(e) => cambiarLinea(sabana.id, linea.id, 'vigencia', e.target.value)}
                                 />
                               </div>
                               <div>
@@ -564,29 +564,58 @@ export default function CotizadorSabanas({
                                 </select>
                               </div>
                               <div>
-                                <label className="form-label">Impuestos</label>
-                                <select
-                                  className="select-field"
-                                  value={linea.impuestos}
-                                  onChange={(e) => cambiarLinea(sabana.id, linea.id, 'impuestos', e.target.value)}
-                                >
-                                  {IMPUESTOS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                                </select>
-                              </div>
-                              <div>
                                 <label className="form-label">Vencimiento de pago (opcional)</label>
                                 <input
                                   type="date"
+                                  data-testid={`sab-vto-fecha-${sabana.proveedorId}-${linea.tipo}`}
                                   className="input-field"
-                                  value={linea.vencimientoPago}
+                                  disabled={Boolean(linea.basadoEnConfigVtoTTOO)}
+                                  value={linea.basadoEnConfigVtoTTOO ? (bloqueConfig?.fechaPago || '') : linea.vencimientoPago}
                                   onChange={(e) => cambiarLinea(sabana.id, linea.id, 'vencimientoPago', e.target.value)}
                                 />
+                                <label className="jf-sab-check">
+                                  <input
+                                    type="checkbox"
+                                    data-testid={`sab-vto-config-${sabana.proveedorId}-${linea.tipo}`}
+                                    checked={Boolean(linea.basadoEnConfigVtoTTOO)}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      setSabanas((prev) =>
+                                        prev.map((s) =>
+                                          s.id === sabana.id
+                                            ? {
+                                                ...s,
+                                                lineas: s.lineas.map((l) =>
+                                                  l.id === linea.id
+                                                    ? {
+                                                        ...l,
+                                                        basadoEnConfigVtoTTOO: checked,
+                                                        vencimientoPago: checked ? '' : l.vencimientoPago
+                                                      }
+                                                    : l
+                                                )
+                                              }
+                                            : s
+                                        )
+                                      );
+                                    }}
+                                  />
+                                  <span>Basado en configuración de vto TTOO</span>
+                                </label>
+                                {linea.basadoEnConfigVtoTTOO && (
+                                  <div className="jf-ficha-nota" style={{ marginTop: '3px', fontSize: '0.73rem' }}>
+                                    {bloqueConfig
+                                      ? `Vence ${formatFechaLarga(bloqueConfig.fechaPago)} (Bloque ${bloqueConfig.rangoCorto})`
+                                      : 'Según configuración mensual del TTOO'}
+                                  </div>
+                                )}
                               </div>
                               {linea.tipo === 'aereo' ? (
                                 <div>
                                   <label className="form-label">Fecha de emisión</label>
                                   <input
                                     type="date"
+                                    data-testid={`sab-emision-${sabana.proveedorId}-${linea.tipo}`}
                                     className="input-field"
                                     value={linea.fechaEmision}
                                     onChange={(e) => cambiarLinea(sabana.id, linea.id, 'fechaEmision', e.target.value)}
@@ -673,9 +702,7 @@ export default function CotizadorSabanas({
                       {opciones.map(({ linea, sabana }) => {
                         const elegida = seleccion[tipo] === linea.id;
                         const avisos = [];
-                        if (linea.vigencia && linea.vigencia < hoy) avisos.push('cotización vencida');
                         if (linea.condicion === 'no_reembolsable') avisos.push('no reembolsable');
-                        if (linea.impuestos === 'neto') avisos.push('sin impuestos');
                         return (
                           <div
                             key={linea.id}

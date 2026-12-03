@@ -182,13 +182,29 @@ function pagoDesdeItem(quote, item, configMensual) {
       origenVencimiento = 'sin-config';
     }
   } else if (!esAereo && !fechaVencimiento) {
+    // Si se marcó explícitamente usar la configuración mensual de vto TTOO,
+    // intenta resolver el bloque del proveedor; si no hay bloque, cae a 7 días antes del viaje.
+    if (item.reglaVencimiento === 'bsp' && fechaOperacion) {
+      bloqueBSP = getBloqueBSP(
+        configMensual,
+        item.proveedor || '',
+        fechaOperacion
+      );
+      if (bloqueBSP?.fechaPago) {
+        fechaVencimiento = bloqueBSP.fechaPago;
+        origenVencimiento = 'bsp';
+        rangoBSP = bloqueBSP.rangoLabel || '';
+        rangoBSPCorto = bloqueBSP.rangoCorto || '';
+      }
+    }
+
     // Resto de proveedores: pagado una semana antes del viaje.
-    if (fechaViajeInicio) {
+    if (!fechaVencimiento && fechaViajeInicio) {
       fechaVencimiento = sumarDiasISO(fechaViajeInicio, -7);
       origenVencimiento = fechaVencimiento ? 'semana-antes-viaje' : 'sin-fecha';
       rangoBSP = 'Pago 7 días antes del viaje';
       rangoBSPCorto = '7 días antes';
-    } else if (fechaOperacion && item.estadoReserva !== 'SinReservar') {
+    } else if (!fechaVencimiento && fechaOperacion && item.estadoReserva !== 'SinReservar') {
       // Sin fecha de viaje: sin vencimiento calculable.
       origenVencimiento = 'sin-fecha';
     }

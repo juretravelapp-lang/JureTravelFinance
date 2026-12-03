@@ -5,7 +5,7 @@ import { cargarConfigGeneral, guardarConfigGeneral, CONFIG_GENERAL_DEFAULT } fro
 import { cargarTiposServicio, guardarTiposServicio, TIPOS_SERVICIO_DEFAULT } from '../../services/tiposServicioService';
 import { cargarMedios, guardarMedios, MEDIOS_DEFAULT } from '../../services/mediosService';
 
-export default function ConfiguracionGeneralView() {
+export default function ConfiguracionGeneralView({ onRestaurarDemo }) {
   const [cfg, setCfg] = useState(cargarConfigGeneral());
   const [tipos, setTipos] = useState(cargarTiposServicio());
   const [medios, setMedios] = useState(cargarMedios());
@@ -99,10 +99,30 @@ export default function ConfiguracionGeneralView() {
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '20px' }}>
         <button className="btn btn-primary" onClick={guardar}><Save size={14} /> Guardar configuración</button>
         {guardado && <span style={{ color: 'var(--success)' }}>Guardado.</span>}
       </div>
+
+      {onRestaurarDemo && (
+        <div className="card" style={{ padding: '16px', borderColor: 'rgba(13, 148, 136, 0.3)', background: 'rgba(13, 148, 136, 0.04)' }}>
+          <h3 style={{ marginTop: 0 }}>Datos de demostración y casos de uso</h3>
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '12px' }}>
+            Carga 8 operaciones completas de ejemplo: solo vuelo, solo hotel, vuelo + servicios, paquete completo, multidestino, sin cuotas, 6 cuotas pendientes, 6 cuotas con 3 ya pagadas, cuotas atrasadas, pagos coincidentes en el mismo día y viaje 100% saldado.
+          </p>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              if (window.confirm('¿Reemplazar los datos actuales con los 8 casos de uso de demostración?')) {
+                onRestaurarDemo();
+              }
+            }}
+          >
+            Cargar casos de uso demo
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -24,12 +24,13 @@ export default function CalendarioMensual({
   const offset = (new Date(anio, mesNum - 1, 1).getDay() + 6) % 7; // lunes primero
   const diasDelMes = new Date(anio, mesNum, 0).getDate();
 
-  // Agrupar eventos por fecha
+  // Agrupar eventos por fecha (normalizada YYYY-MM-DD)
   const porDia = {};
   (eventos || []).forEach((ev) => {
-    if (!ev.fecha) return;
-    if (!porDia[ev.fecha]) porDia[ev.fecha] = [];
-    porDia[ev.fecha].push(ev);
+    const f = ev?.fecha ? String(ev.fecha).slice(0, 10) : '';
+    if (!f) return;
+    if (!porDia[f]) porDia[f] = [];
+    porDia[f].push(ev);
   });
 
   const celdas = [];
@@ -80,7 +81,9 @@ export default function CalendarioMensual({
           }
 
           const evs = porDia[fechaISO] || [];
-          const total = evs.reduce((acc, e) => acc + (Number(e.monto) || 0), 0);
+          const totalPendiente = evs.reduce((acc, e) => acc + (Number(e.monto) || 0), 0);
+          const totalBruto = evs.reduce((acc, e) => acc + (Number(e.importeTotal ?? e.monto) || 0), 0);
+          const total = totalPendiente > 0.005 ? totalPendiente : totalBruto;
           const niveles = [...new Set(evs.map((e) => e.nivel || 'futuro'))];
           const esHoy = fechaISO === hoy;
           const seleccionado = fechaISO === diaSeleccionado;
@@ -102,8 +105,13 @@ export default function CalendarioMensual({
                 }
               }}
             >
-              <div className="cal-day-top">
+              <div className="cal-day-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className="cal-day-num">{diaNum}</span>
+                {evs.length > 1 && (
+                  <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                    {evs.length}
+                  </span>
+                )}
               </div>
               {evs.length > 0 && (
                 <>

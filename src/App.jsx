@@ -24,10 +24,11 @@ import ConfirmDialog from './components/Common/ConfirmDialog';
 import FichaViaje from './components/FichaViaje/FichaViaje';
 import { STORAGE_KEY_QUOTES, STORAGE_KEY_OPERADORES, STORAGE_KEY_COBROS_CLIENTES, STORAGE_KEY_CLIENTES, STORAGE_KEY_PLANES_COBRO, STORAGE_KEY_THEME } from './config/storage';
 import { cargarClientes, guardarClientes, clientesDesdeCotizaciones, buscarORegistrarCliente } from './services/clientesService';
-import { generarCodigoTicket } from './services/planCobroService';
+import { generarCodigoTicket, guardarPlanes } from './services/planCobroService';
 import { derivarCobrosDesdeCotizaciones, imputarPagosPorViaje } from './services/cobroService';
 
 import { INITIAL_COTIZACIONES, INITIAL_OPERADORES, INITIAL_CONFIGURACION_MENSUAL } from './data/initialData';
+import { construirCasosUsoDemo } from './data/demoCasosUso';
 import {
   getDriveConfig,
   saveDatabaseToDrive,
@@ -41,7 +42,7 @@ import {
   getStoredPagosClientes,
   savePagosClientesLocal
 } from './services/driveService';
-import { construirAgendaPagos, hoyISO } from './services/calendarioService';
+import { construirAgendaPagos, hoyISO, guardarReprogramacionesPagos } from './services/calendarioService';
 import { normalizarServicios } from './services/serviciosService';
 
 
@@ -144,15 +145,38 @@ export default function App() {
     return () => document.removeEventListener('click', handler);
   }, []);
 
+  const demoInicialRef = useRef(null);
+  const getDemoInicial = () => {
+    if (!demoInicialRef.current) demoInicialRef.current = construirCasosUsoDemo();
+    return demoInicialRef.current;
+  };
+  const debeCargarDemoV2 = (() => {
+    try {
+      const yaCargado = localStorage.getItem('jure_demo_version') === 'v3';
+      if (yaCargado) return false;
+      const planesRaw = localStorage.getItem(STORAGE_KEY_PLANES_COBRO);
+      const planesParsed = planesRaw ? JSON.parse(planesRaw) : [];
+      return !Array.isArray(planesParsed) || planesParsed.length === 0;
+    } catch {
+      return false;
+    }
+  })();
+  const tieneQuotesGuardadas = (() => {
+    if (debeCargarDemoV2) return false;
+    try { return Boolean(localStorage.getItem(STORAGE_KEY_QUOTES)); } catch { return false; }
+  })();
+
   // Quotes state with persistence
   const [cotizaciones, setCotizaciones] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_QUOTES);
-      if (saved) return JSON.parse(saved);
-    } catch (e) {
-      console.error('Error loading quotes from localStorage', e);
+    if (!debeCargarDemoV2) {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_QUOTES);
+        if (saved) return JSON.parse(saved);
+      } catch (e) {
+        console.error('Error loading quotes from localStorage', e);
+      }
     }
-    return INITIAL_COTIZACIONES;
+    return getDemoInicial().cotizaciones;
   });
 
   // Current quote loaded in the calculator (empieza en blanco)
@@ -172,18 +196,26 @@ export default function App() {
   );
 
   // Calendario de Pagos a TTOOs: pagos realizados (overlay) y pagos manuales
-  const [pagosTTOO, setPagosTTOO] = useState(() => getStoredPagosTTOO());
+  const [pagosTTOO, setPagosTTOO] = useState(() => {
+    if (!debeCargarDemoV2) {
+      const stored = getStoredPagosTTOO();
+      if (Array.isArray(stored) && stored.length > 0) return stored;
+    }
+    return tieneQuotesGuardadas ? [] : getDemoInicial().pagosTTOO;
+  });
   const [pagosTTOOManuales, setPagosTTOOManuales] = useState(() => getStoredPagosManuales());
 
   // Cobros del cliente (pagos parciales, solo por cliente)
   const [pagosClientes, setPagosClientes] = useState(() => {
-    const stored = getStoredPagosClientes();
-    if (Array.isArray(stored) && stored.length > 0) return stored;
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_COBROS_CLIENTES);
-      if (saved) return JSON.parse(saved);
-    } catch (e) { console.error('Error loading client payments', e); }
-    return [];
+    if (!debeCargarDemoV2) {
+      const stored = getStoredPagosClientes();
+      if (Array.isArray(stored) && stored.length > 0) return stored;
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_COBROS_CLIENTES);
+        if (saved) return JSON.parse(saved);
+      } catch (e) { console.error('Error loading client payments', e); }
+    }
+    return tieneQuotesGuardadas ? [] : getDemoInicial().pagosClientes;
   });
 
   // Configuración Mensual de TTOs (bloques de emisión → fecha de pago)
@@ -211,23 +243,27 @@ export default function App() {
   // Clientes: ficha formal. Se sincroniza suavemente con los clientes que
   // aparecen en las cotizaciones guardadas.
   const [clientes, setClientes] = useState(() => {
-    const cargados = cargarClientes();
-    if (cargados.length > 0) return cargados;
-    return [];
+    if (!debeCargarDemoV2) {
+      const cargados = cargarClientes();
+      if (cargados.length > 0) return cargados;
+    }
+    return tieneQuotesGuardadas ? [] : getDemoInicial().clientes;
   });
 
   // Planes de cobro con cuotas variables por venta.
   const [planesCobro, setPlanesCobro] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_PLANES_COBRO);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+    if (!debeCargarDemoV2) {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_PLANES_COBRO);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch (e) {
+        console.error('Error loading planes cobro', e);
       }
-    } catch (e) {
-      console.error('Error loading planes cobro', e);
     }
-    return [];
+    return tieneQuotesGuardadas ? [] : getDemoInicial().planesCobro;
   });
 
   // Selected client for Drive view
@@ -342,6 +378,23 @@ export default function App() {
       window.removeEventListener('focus', handleFocus);
     };
   }, [performDriveSync, syncIntervalMs]);
+
+  // Persistir casos demo v3 en localStorage cuando se cargan por primera vez (seguro en StrictMode)
+  useEffect(() => {
+    if (!debeCargarDemoV2) return;
+    const demo = getDemoInicial();
+    try {
+      localStorage.setItem('jure_demo_version', 'v3');
+      localStorage.setItem(STORAGE_KEY_QUOTES, JSON.stringify(demo.cotizaciones));
+      guardarClientes(demo.clientes);
+      guardarPlanes(demo.planesCobro);
+      localStorage.setItem(STORAGE_KEY_COBROS_CLIENTES, JSON.stringify(demo.pagosClientes));
+      savePagosClientesLocal(demo.pagosClientes);
+      savePagosTTOOLocal(demo.pagosTTOO);
+    } catch (e) {
+      console.error('Error persisting initial demo v3', e);
+    }
+  }, [debeCargarDemoV2]);
 
   // Persistir el directorio de proveedores en localStorage.
   useEffect(() => {
@@ -503,6 +556,21 @@ export default function App() {
     persistPagosManuales((pagosTTOOManuales || []).filter((m) => m.id !== manualId));
   };
 
+  const handleCargarDemoCasosUso = () => {
+    const demo = construirCasosUsoDemo();
+    try { localStorage.setItem('jure_demo_version', 'v3'); } catch { /* noop */ }
+    guardarReprogramacionesPagos({});
+    setClientes(demo.clientes);
+    guardarClientes(demo.clientes);
+    persistQuotes(demo.cotizaciones);
+    setPlanesCobro(demo.planesCobro);
+    guardarPlanes(demo.planesCobro);
+    persistPagosClientes(demo.pagosClientes, demo.cotizaciones);
+    persistPagosTTOO(demo.pagosTTOO);
+    persistPagosManuales([]);
+    showToast('Casos de uso demo cargados correctamente', 'success');
+  };
+
   const sincronizarEstadoContableCotizaciones = (siguientePagos, listaQuotes = cotizaciones) => {
     const imputados = imputarPagosPorViaje(derivarCobrosDesdeCotizaciones(listaQuotes), siguientePagos);
     const porId = new Map(imputados.map((c) => [c.cotizacionId, c]));
@@ -525,10 +593,10 @@ export default function App() {
     }
   };
 
-  const persistPagosClientes = (updated) => {
+  const persistPagosClientes = (updated, quotesOverride = null) => {
     const siguiente = typeof updated === 'function' ? updated(pagosClientes || []) : updated;
     setPagosClientes(siguiente);
-    sincronizarEstadoContableCotizaciones(siguiente);
+    sincronizarEstadoContableCotizaciones(siguiente, quotesOverride || cotizaciones);
     try {
       localStorage.setItem(STORAGE_KEY_COBROS_CLIENTES, JSON.stringify(siguiente));
       savePagosClientesLocal(siguiente);
@@ -899,7 +967,7 @@ export default function App() {
           )}
 
           {activeTab === 'configGeneral' && (
-            <ConfiguracionGeneralView />
+            <ConfiguracionGeneralView onRestaurarDemo={handleCargarDemoCasosUso} />
           )}
 
           {activeTab === 'auditoria' && (

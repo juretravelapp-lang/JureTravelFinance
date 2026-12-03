@@ -79,8 +79,8 @@ check('muestra la agenda de cobro', () => {
 check('muestra el cliente y su viaje', () => {
   if (!html.includes('CLIENTE PRUEBA COBRO') || !html.includes('Cancún')) throw new Error('faltan datos');
 });
-check('muestra los filtros y el botón de registrar', () => {
-  if (!html.includes('Organizar agenda de cobranza') || !html.includes('Registrar cobro')) {
+check('muestra los filtros y el botón de cobrar', () => {
+  if (!html.includes('Organizar agenda de cobranza') || !html.includes('Cobrar')) {
     throw new Error('faltan controles');
   }
 });

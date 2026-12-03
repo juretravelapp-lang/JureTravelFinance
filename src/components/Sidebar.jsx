@@ -9,7 +9,6 @@ import {
   FileText,
   ChevronLeft,
   ChevronRight,
-  Plane,
   HardDrive,
   CalendarClock,
   Wallet,
@@ -21,6 +20,7 @@ import {
   ShieldCheck,
   BookOpen
 } from 'lucide-react';
+import jureLogo from '../assets/jure-travel-logo.png';
 
 // Agrupación funcional de la navegación
 const NAV_GROUPS = [
@@ -75,16 +75,37 @@ export default function Sidebar({
 
   return (
     <aside className={`sidebar ${isCollapsed ? 'collapsed' : ''}`}>
-      {/* Cabecera de marca */}
+      {/* Cabecera de marca con logo oficial Jure Travel */}
       <div className="sidebar-header">
         <div className="brand">
-          <div className="brand-icon-wrapper">
-            <Plane size={20} />
+          <div
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '12px',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 2px 8px rgba(10, 34, 64, 0.08)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              flexShrink: 0,
+              padding: '3px'
+            }}
+          >
+            <img
+              src={jureLogo}
+              alt="Jure Travel"
+              style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+            />
           </div>
           {!isCollapsed && (
             <div className="brand-text">
-              <span className="brand-title">JureFinance</span>
-              <span className="brand-subtitle">Travel Suite</span>
+              <span className="brand-title">Jure Travel</span>
+              <span className="brand-subtitle" style={{ color: '#f07c22', textTransform: 'none' }}>
+                JureFinance Suite
+              </span>
             </div>
           )}
         </div>

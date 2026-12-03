@@ -733,7 +733,8 @@ export default function App() {
             <PlanCobrosView
               cotizaciones={cotizaciones}
               pagosClientes={pagosClientes}
-              onRegistrarCobro={handleRegistrarCobroCliente}
+              planesCobro={planesCobro}
+              onGuardarPlanes={setPlanesCobro}
             />
           )}
 

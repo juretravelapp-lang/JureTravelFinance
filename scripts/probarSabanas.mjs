@@ -188,9 +188,14 @@ try {
   await cdp.enviar('Page.enable')
 
   chequear('la app monta', await cdp.esperar('.app-container'))
-  chequear('el cotizador arranca en el paso de sabanas', /Sabanas por proveedor/i.test(await cdp.texto()))
-  chequear('carga el cliente', await cdp.setValor('sab-cliente', 'CLIENTE PRUEBA SABANAS'))
+  chequear('el cotizador arranca en el paso Datos del cliente', /1\. Datos del cliente/i.test(await cdp.texto()))
+  const okNombre = await cdp.setValor('sab-persona-nombre-0', 'CLIENTE PRUEBA')
+  const okApellido = await cdp.setValor('sab-persona-apellido-0', 'SABANAS')
+  chequear('carga el cliente', okNombre && okApellido)
   await dormir(150)
+  chequear('pasa a "Sabanas por proveedor"', await cdp.clickTestid('sab-paso0-siguiente'))
+  await dormir(300)
+  chequear('muestra el paso de sabanas', /Sabanas por proveedor/i.test(await cdp.texto()))
 
   // Sabana de Aero: solo vuelo.
   chequear('agrega Aero', await cdp.clickTestid('sab-proveedor-aero'))
@@ -200,10 +205,10 @@ try {
   chequear('carga el precio del vuelo en Aero', await cdp.setValor('sab-monto-aero-aereo', '1900'))
   await dormir(150)
 
-  // Sabana de Azabache: vuelo + hotel + traslado.
+  // Sabana de Azabache: hotel + traslado.
   chequear('agrega Azabache', await cdp.clickTestid('sab-proveedor-azabache'))
   await dormir(150)
-  for (const [tipo, monto] of [['aereo', '2200'], ['hotel', '1500'], ['traslados', '100']]) {
+  for (const [tipo, monto] of [['hotel', '1500'], ['traslados', '100']]) {
     const agrego = await cdp.clickTestid(`sab-agregar-azabache-${tipo}`)
     await dormir(150)
     const cargo = await cdp.setValor(`sab-monto-azabache-${tipo}`, monto)
@@ -211,19 +216,12 @@ try {
     chequear(`carga ${tipo} en Azabache`, agrego && cargo)
   }
 
-  // Paso 2: set mixto (vuelo de Aero, resto de Azabache).
-  chequear('pasa a "Armar mi set"', await cdp.clickTestid('sab-paso1-siguiente'))
+  // Paso 3: composición y costos del paquete (sin competencia, lista lo cargado).
+  chequear('pasa a "Costos del paquete"', await cdp.clickTestid('sab-paso1-siguiente'))
   await dormir(500)
   const textoSet = await cdp.texto()
-  chequear('muestra los precios de ambos proveedores', /Armar mi set/i.test(textoSet) && /2\.200/.test(textoSet) && /1\.900/.test(textoSet))
-  chequear('el vuelo más bajo está marcado como pista', /menor precio/i.test(textoSet))
-  chequear('elige el vuelo de Aero', await cdp.clickOpcion('aero', 'aereo'))
-  await dormir(200)
-  chequear('elige el hotel de Azabache', await cdp.clickOpcion('azabache', 'hotel'))
-  await dormir(200)
-  chequear('elige el traslado de Azabache', await cdp.clickOpcion('azabache', 'traslados'))
-  await dormir(200)
-  chequear('calcula el costo del set', /3\.500/.test(await cdp.texto()))
+  chequear('lista todos los servicios cargados', /Composición y costos del paquete/i.test(textoSet) && /1\.900/.test(textoSet) && /1\.500/.test(textoSet))
+  chequear('calcula el costo total del paquete', /3\.500/.test(textoSet))
 
   // Paso 3: porcentaje sobre el costo.
   chequear('pasa al precio al cliente', await cdp.clickPorTexto('Precio al cliente', '.jf-sab-resumen button'))
@@ -249,7 +247,7 @@ try {
   chequear('abre la pestaña Comparación', await cdp.clickPorTexto('Comparación', '.jf-ficha button'))
   await dormir(400)
   const textoComparacion = await cdp.texto()
-  chequear('la comparación muestra elegido y menor precio', /elegido/i.test(textoComparacion) && /menor precio/i.test(textoComparacion))
+  chequear('la comparación muestra los servicios elegidos', /elegido/i.test(textoComparacion) && /Aero/i.test(textoComparacion))
   chequear('sin excepciones de JS', cdp.excepciones.length === 0, cdp.excepciones.join(' | '))
 
   const fallas = resultados.filter((r) => !r.ok)

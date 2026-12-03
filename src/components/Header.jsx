@@ -125,9 +125,17 @@ export default function Header({
           {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
         </button>
 
-        {/* Avatar de usuario con anillo activo verde brillante */}
-        <div className="header-avatar" title="Sesión activa: Jure Travel">
-          <User size={18} color="var(--text-main)" />
+        {/* Avatar de usuario con anillo activo Jure Travel */}
+        <div
+          className="header-avatar"
+          title="Sesión activa: Jure Travel"
+          style={{
+            background: '#0a2240',
+            border: '2px solid #f07c22',
+            color: '#ffffff'
+          }}
+        >
+          <User size={17} color="#ffffff" />
           <div className="header-avatar-status" />
         </div>
       </div>

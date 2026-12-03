@@ -1,10 +1,13 @@
 // planCobroService.js - Plan de cobros con cuotas variables (cliente)
 import { STORAGE_KEY_PLANES_COBRO } from '../config/storage';
 
-export function crearPlanVacio(ventaId, totalVenta, moneda = 'USD') {
+export function crearPlanVacio(ventaId, totalVenta, moneda = 'USD', extras = {}) {
   return {
     id: `PLAN-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     ventaId,
+    clienteNombre: extras.clienteNombre || '',
+    destino: extras.destino || '',
+    notas: extras.notas || '',
     totalVenta: Number(totalVenta) || 0,
     moneda: moneda || 'USD',
     cuotas: [],
@@ -12,10 +15,11 @@ export function crearPlanVacio(ventaId, totalVenta, moneda = 'USD') {
   };
 }
 
-export function crearCuota({ importe, fecha, numero }) {
+export function crearCuota({ importe, fecha, numero, concepto = '' }) {
   return {
     id: `CUO-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     numero: numero || 1,
+    concepto: concepto || '',
     importe: Number(importe) || 0,
     importeOriginal: Number(importe) || 0,
     fechaPactada: fecha,
@@ -27,6 +31,43 @@ export function crearCuota({ importe, fecha, numero }) {
     cuotaOriginalId: null,
     motivo: ''
   };
+}
+
+/** Genera `cantidad` cuotas iguales repartiendo el redondeo en la última cuota. */
+export function generarCuotasIguales({
+  totalVenta,
+  cantidad = 2,
+  fechaInicio,
+  frecuenciaDias = 30
+}) {
+  const n = Math.max(1, Math.min(36, Math.floor(Number(cantidad) || 1)));
+  const total = Math.round((Number(totalVenta) || 0) * 100) / 100;
+  const baseDate = fechaInicio || new Date().toISOString().split('T')[0];
+  const [anio, mm, dd] = baseDate.split('-').map(Number);
+
+  const cuotaBase = Math.floor((total / n) * 100) / 100;
+  const cuotas = [];
+  let acumulado = 0;
+
+  for (let i = 0; i < n; i++) {
+    const imp = i === n - 1
+      ? Math.round((total - acumulado) * 100) / 100
+      : cuotaBase;
+    acumulado = Math.round((acumulado + imp) * 100) / 100;
+
+    const d = new Date(anio, mm - 1, dd + i * (Number(frecuenciaDias) || 30));
+    const fechaISO = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    cuotas.push(
+      crearCuota({
+        importe: imp,
+        fecha: fechaISO,
+        numero: i + 1,
+        concepto: i === 0 && n > 1 ? 'Cuota 1 / Seña' : `Cuota ${i + 1}`
+      })
+    );
+  }
+  return cuotas;
 }
 
 export function cargarPlanes() {

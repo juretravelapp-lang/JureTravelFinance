@@ -335,7 +335,7 @@ export default function FichaViaje({
                     <table className="jf-table">
                       <thead>
                         <tr>
-                          <th>Nombre</th><th>Apellido</th><th>DNI</th><th>Pasaporte</th><th>Nacimiento</th><th>Observaciones</th>
+                          <th>Nombre</th><th>Apellido</th><th>DNI</th><th>Pasaporte</th><th>Nacimiento</th><th>Edad</th><th>Celular</th><th>Correo</th><th>Observaciones</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -346,6 +346,9 @@ export default function FichaViaje({
                             <td>{pasajero.dni || '—'}</td>
                             <td>{pasajero.pasaporte || '—'}</td>
                             <td>{pasajero.fechaNacimiento || '—'}</td>
+                            <td>{pasajero.edad ? `${pasajero.edad} años` : '—'}</td>
+                            <td>{pasajero.celular || '—'}</td>
+                            <td>{pasajero.correo || '—'}</td>
                             <td>{pasajero.observaciones || '—'}</td>
                           </tr>
                         ))}

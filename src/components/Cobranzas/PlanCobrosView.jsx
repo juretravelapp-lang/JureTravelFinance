@@ -1,27 +1,124 @@
-// PlanCobrosView.jsx - Plan de cobros con cuotas variables por venta
+// PlanCobrosView.jsx - Módulo Cabecera-Detalle CRUD de Planes de Cobro al Cliente.
+//
+// Permite asociar a un Cliente y su Viaje (código COT-...) un plan de cuotas
+// totalmente libre: el usuario define cuántas cuotas, en qué fechas y por qué
+// importes (generando N cuotas iguales o cargándolas/editándolas una por una).
+// Estas cuotas alimentan el Calendario de Cobros y las alertas de cobranza.
 import React, { useState, useMemo } from 'react';
-import { Calendar, Plus, Trash2, Edit2, Save, X, Split, Clock } from 'lucide-react';
 import {
-  crearPlanVacio, crearCuota, cargarPlanes, guardarPlanes, planDeVenta,
-  recalcularCuotas, aplicacionesDesdePagos, validarCobertura, reprogramarCuota, dividirCuota
+  Calendar,
+  Plus,
+  Trash2,
+  Edit2,
+  Save,
+  X,
+  Split,
+  Clock,
+  Users,
+  Plane,
+  Wand2,
+  CheckCircle2,
+  AlertTriangle,
+  Search
+} from 'lucide-react';
+import {
+  crearPlanVacio,
+  crearCuota,
+  generarCuotasIguales,
+  cargarPlanes,
+  guardarPlanes,
+  planDeVenta,
+  recalcularCuotas,
+  aplicacionesDesdePagos,
+  validarCobertura,
+  reprogramarCuota,
+  dividirCuota
 } from '../../services/planCobroService';
-import { formatearNumero } from '../../services/configGeneralService';
+import { formatearMonto, formatFechaLarga, hoyISO } from '../../services/calendarioService';
 
-export default function PlanCobrosView({ cotizaciones, pagosClientes, onRegistrarCobro }) {
-  const [planes, setPlanes] = useState(cargarPlanes());
-  const [ventaSel, setVentaSel] = useState(cotizaciones && cotizaciones.length ? cotizaciones[0].id : '');
-  const [nuevaCuota, setNuevaCuota] = useState({ importe: '', fecha: new Date().toISOString().split('T')[0] });
-  const [reprog, setReprog] = useState(null); // {cuotaId, fecha, motivo}
-  const [split, setSplit] = useState(null); // {cuotaId, partes:[{importe,fecha}]}
+const ESTADO_BADGE = {
+  pagada: 'badge-success',
+  parcial: 'badge-warning',
+  vencida: 'badge-danger',
+  reprogramada: 'badge-info',
+  dividida: 'badge-neutral',
+  pendiente: 'badge-neutral'
+};
 
-  const persistir = (nuevos) => { setPlanes(nuevos); guardarPlanes(nuevos); };
+export default function PlanCobrosView({
+  cotizaciones = [],
+  pagosClientes = [],
+  planesCobro,
+  onGuardarPlanes
+}) {
+  const [planesLocal, setPlanesLocal] = useState(() => cargarPlanes());
+  const planes = Array.isArray(planesCobro) ? planesCobro : planesLocal;
 
-  const venta = (cotizaciones || []).find((q) => q.id === ventaSel);
-  const plan = planDeVenta(planes, ventaSel);
+  const persistir = (nuevos) => {
+    setPlanesLocal(nuevos);
+    guardarPlanes(nuevos);
+    if (onGuardarPlanes) onGuardarPlanes(nuevos);
+  };
+
+  // Lista de clientes únicos a partir de las cotizaciones (para elegir primero el cliente)
+  const clientesDisponibles = useMemo(() => {
+    const set = new Set();
+    (cotizaciones || []).forEach((q) => {
+      if (q?.cliente && q.cliente !== 'Sin cliente') set.add(q.cliente.trim());
+    });
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [cotizaciones]);
+
+  const [clienteFiltro, setClienteFiltro] = useState('todos');
+  const [busquedaCabecera, setBusquedaCabecera] = useState('');
+  const [ventaSel, setVentaSel] = useState(() =>
+    cotizaciones && cotizaciones.length ? cotizaciones[0].id : ''
+  );
+
+  // Estado para crear cabecera de plan + notas
+  const [notasPlan, setNotasPlan] = useState('');
+
+  // Estado para generador rápido de N cuotas
+  const [generador, setGenerador] = useState({
+    cantidad: '3',
+    fechaInicio: hoyISO(),
+    frecuenciaDias: '30'
+  });
+
+  // Estado para carga manual de una cuota (Detalle)
+  const [nuevaCuota, setNuevaCuota] = useState({
+    concepto: '',
+    importe: '',
+    fecha: hoyISO()
+  });
+
+  // Modales CRUD sobre cuotas individuales
+  const [editandoCuota, setEditandoCuota] = useState(null); // { id, concepto, importe, fechaPactada }
+  const [reprog, setReprog] = useState(null); // { cuotaId, fecha, motivo }
+  const [split, setSplit] = useState(null); // { cuotaId, partes:[{importe,fecha}] }
+
+  // Cotizaciones filtradas por cliente seleccionado
+  const viajesDelCliente = useMemo(() => {
+    if (clienteFiltro === 'todos') return cotizaciones || [];
+    return (cotizaciones || []).filter(
+      (q) => (q.cliente || '').trim().toLowerCase() === clienteFiltro.trim().toLowerCase()
+    );
+  }, [cotizaciones, clienteFiltro]);
+
+  const venta = useMemo(
+    () => (cotizaciones || []).find((q) => q.id === ventaSel) || null,
+    [cotizaciones, ventaSel]
+  );
+
+  const plan = useMemo(() => planDeVenta(planes, ventaSel), [planes, ventaSel]);
   const totalVenta = Number(venta?.precioVentaTotalManual || venta?.totalVenta || 0);
-  const moneda = venta?.moneda || 'USD';
+  const moneda = venta?.moneda || plan?.moneda || 'USD';
 
-  const cobrosAplicados = useMemo(() => aplicacionesDesdePagos(pagosClientes, ventaSel), [pagosClientes, ventaSel]);
+  const cobrosAplicados = useMemo(
+    () => aplicacionesDesdePagos(pagosClientes, ventaSel),
+    [pagosClientes, ventaSel]
+  );
+
   const cuotas = useMemo(
     () => (plan ? recalcularCuotas(plan.cuotas, cobrosAplicados) : []),
     [plan, cobrosAplicados]
@@ -29,27 +126,152 @@ export default function PlanCobrosView({ cotizaciones, pagosClientes, onRegistra
 
   const validacion = useMemo(() => validarCobertura(cuotas, totalVenta), [cuotas, totalVenta]);
 
+  // Resumen de todos los planes creados (Cabeceras)
+  const cabecerasFiltradas = useMemo(() => {
+    const q = busquedaCabecera.trim().toLowerCase();
+    return (planes || [])
+      .map((p) => {
+        const cot = (cotizaciones || []).find((c) => c.id === p.ventaId);
+        const total = Number(cot?.precioVentaTotalManual || cot?.totalVenta || p.totalVenta || 0);
+        const pagos = aplicacionesDesdePagos(pagosClientes, p.ventaId);
+        const cuotasCalc = recalcularCuotas(p.cuotas || [], pagos);
+        const cov = validarCobertura(cuotasCalc, total);
+        const cobrado = cuotasCalc.reduce((acc, c) => acc + (Number(c.importeCobrado) || 0), 0);
+        return {
+          plan: p,
+          cliente: cot?.cliente || p.clienteNombre || 'Sin cliente',
+          destino: cot?.destino || p.destino || 'Sin destino',
+          moneda: cot?.moneda || p.moneda || 'USD',
+          totalVenta: total,
+          cuotasCount: cuotasCalc.filter((c) => c.estado !== 'dividida').length,
+          cov,
+          cobrado
+        };
+      })
+      .filter((item) => {
+        if (!q) return true;
+        return `${item.cliente} ${item.destino} ${item.plan.ventaId}`.toLowerCase().includes(q);
+      });
+  }, [planes, cotizaciones, pagosClientes, busquedaCabecera]);
+
+  /* ------------------------- Operaciones Cabecera (CRUD) ------------------------- */
+
+  const handleSeleccionarCliente = (nuevoCliente) => {
+    setClienteFiltro(nuevoCliente);
+    const lista =
+      nuevoCliente === 'todos'
+        ? cotizaciones || []
+        : (cotizaciones || []).filter(
+            (q) => (q.cliente || '').trim().toLowerCase() === nuevoCliente.trim().toLowerCase()
+          );
+    if (lista.length > 0 && !lista.some((q) => q.id === ventaSel)) {
+      setVentaSel(lista[0].id);
+    }
+  };
+
   const crearPlan = () => {
-    if (!ventaSel) return;
-    if (plan) return;
-    const nuevo = crearPlanVacio(ventaSel, totalVenta, moneda);
+    if (!ventaSel || !venta || plan) return;
+    const nuevo = crearPlanVacio(ventaSel, totalVenta, moneda, {
+      clienteNombre: venta.cliente || '',
+      destino: venta.destino || '',
+      notas: notasPlan.trim()
+    });
     persistir([...planes, nuevo]);
+    setNotasPlan('');
+  };
+
+  const actualizarNotasPlan = (nuevoTexto) => {
+    if (!plan) return;
+    persistir(planes.map((p) => (p.id === plan.id ? { ...p, notas: nuevoTexto } : p)));
+  };
+
+  const eliminarPlan = (planId) => {
+    if (!window.confirm('¿Eliminar este plan de cobros y todas sus cuotas?')) return;
+    persistir(planes.filter((p) => p.id !== planId));
+  };
+
+  /* ------------------------- Operaciones Detalle (CRUD) -------------------------- */
+
+  const aplicarGeneradorCuotas = () => {
+    if (!plan) return;
+    if (
+      plan.cuotas.length > 0 &&
+      !window.confirm('Esto reemplazará las cuotas actuales de este plan por la nueva distribución. ¿Continuar?')
+    ) {
+      return;
+    }
+    const generadas = generarCuotasIguales({
+      totalVenta,
+      cantidad: Number(generador.cantidad) || 2,
+      fechaInicio: generador.fechaInicio || hoyISO(),
+      frecuenciaDias: Number(generador.frecuenciaDias) || 30
+    });
+    persistir(
+      planes.map((p) =>
+        p.id === plan.id ? { ...p, totalVenta, cuotas: generadas } : p
+      )
+    );
   };
 
   const agregarCuota = () => {
     if (!plan) return;
     const imp = Number(nuevaCuota.importe);
     if (!imp || imp <= 0) return;
-    const cuota = crearCuota({ importe: imp, fecha: nuevaCuota.fecha, numero: (plan.cuotas.length + 1) });
-    const planActualizado = { ...plan, cuotas: [...plan.cuotas, cuota] };
-    persistir(planes.map((p) => (p.id === plan.id ? planActualizado : p)));
-    setNuevaCuota({ importe: '', fecha: nuevaCuota.fecha });
+    const numero = plan.cuotas.length + 1;
+    const cuota = crearCuota({
+      importe: imp,
+      fecha: nuevaCuota.fecha || hoyISO(),
+      numero,
+      concepto: nuevaCuota.concepto.trim() || `Cuota ${numero}`
+    });
+    persistir(
+      planes.map((p) => (p.id === plan.id ? { ...p, cuotas: [...p.cuotas, cuota] } : p))
+    );
+    setNuevaCuota({ concepto: '', importe: '', fecha: nuevaCuota.fecha });
+  };
+
+  const agregarCuotaPorRestante = () => {
+    if (!plan) return;
+    const restante = Math.round((totalVenta - validacion.suma) * 100) / 100;
+    if (restante <= 0) return;
+    const numero = plan.cuotas.length + 1;
+    const cuota = crearCuota({
+      importe: restante,
+      fecha: nuevaCuota.fecha || hoyISO(),
+      numero,
+      concepto: numero === 1 ? 'Pago único' : 'Saldo final'
+    });
+    persistir(
+      planes.map((p) => (p.id === plan.id ? { ...p, cuotas: [...p.cuotas, cuota] } : p))
+    );
+  };
+
+  const guardarEdicionCuota = () => {
+    if (!plan || !editandoCuota) return;
+    const imp = Number(editandoCuota.importe);
+    if (!imp || imp <= 0) return;
+    const cuotasNuevas = plan.cuotas.map((c) =>
+      c.id === editandoCuota.id
+        ? {
+            ...c,
+            concepto: editandoCuota.concepto,
+            importe: imp,
+            fechaPactada: editandoCuota.fechaPactada,
+            fechaVencimiento: editandoCuota.fechaPactada
+          }
+        : c
+    );
+    persistir(planes.map((p) => (p.id === plan.id ? { ...p, cuotas: cuotasNuevas } : p)));
+    setEditandoCuota(null);
   };
 
   const eliminarCuota = (cuotaId) => {
     if (!plan) return;
-    const planActualizado = { ...plan, cuotas: plan.cuotas.filter((c) => c.id !== cuotaId) };
-    persistir(planes.map((p) => (p.id === plan.id ? planActualizado : p)));
+    persistir(
+      planes.map((p) =>
+        p.id === plan.id ? { ...p, cuotas: p.cuotas.filter((c) => c.id !== cuotaId) } : p
+      )
+    );
   };
 
   const guardarReprog = () => {
@@ -57,22 +279,8 @@ export default function PlanCobrosView({ cotizaciones, pagosClientes, onRegistra
     const cuotasNuevas = plan.cuotas.map((c) =>
       c.id === reprog.cuotaId ? reprogramarCuota(c, reprog.fecha, reprog.motivo) : c
     );
-    const planActualizado = { ...plan, cuotas: cuotasNuevas };
-    persistir(planes.map((p) => (p.id === plan.id ? planActualizado : p)));
+    persistir(planes.map((p) => (p.id === plan.id ? { ...p, cuotas: cuotasNuevas } : p)));
     setReprog(null);
-  };
-
-  const guardarSplit = () => {
-    if (!plan || !split) return;
-    const cuota = plan.cuotas.find((c) => c.id === split.cuotaId);
-    if (!cuota) return;
-    const partes = split.partes.filter((p) => Number(p.importe) > 0);
-    if (partes.length < 2) return;
-    const { original, nuevas } = dividirCuota(cuota, partes);
-    const cuotasNuevas = plan.cuotas.map((c) => (c.id === cuota.id ? original : c)).concat(nuevas);
-    const planActualizado = { ...plan, cuotas: cuotasNuevas };
-    persistir(planes.map((p) => (p.id === plan.id ? planActualizado : p)));
-    setSplit(null);
   };
 
   const iniciarSplit = (cuota) => {
@@ -85,127 +293,675 @@ export default function PlanCobrosView({ cotizaciones, pagosClientes, onRegistra
     });
   };
 
-  return (
-    <div style={{ padding: '20px' }}>
-      <h2 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <Calendar size={20} /> Plan de cobros al cliente
-      </h2>
+  const guardarSplit = () => {
+    if (!plan || !split) return;
+    const cuota = plan.cuotas.find((c) => c.id === split.cuotaId);
+    if (!cuota) return;
+    const partes = split.partes.filter((p) => Number(p.importe) > 0);
+    if (partes.length < 2) return;
+    const { original, nuevas } = dividirCuota(cuota, partes);
+    const cuotasNuevas = plan.cuotas.map((c) => (c.id === cuota.id ? original : c)).concat(nuevas);
+    persistir(planes.map((p) => (p.id === plan.id ? { ...p, cuotas: cuotasNuevas } : p)));
+    setSplit(null);
+  };
 
-      <div style={{ display: 'flex', gap: '12px', marginBottom: '16px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <label>Venta:</label>
-        <select value={ventaSel} onChange={(e) => setVentaSel(e.target.value)} style={{ minWidth: '260px' }}>
-          {(cotizaciones || []).map((q) => (
-            <option key={q.id} value={q.id}>{q.cliente} — {q.destino} ({q.id})</option>
-          ))}
-        </select>
-        {!plan && ventaSel && (
-          <button className="btn btn-primary" onClick={crearPlan}>Crear plan de cobros</button>
+  const totalCobradoPlan = cuotas.reduce((acc, c) => acc + (Number(c.importeCobrado) || 0), 0);
+  const saldoTotalPlan = Math.max(0, totalVenta - totalCobradoPlan);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1220px' }}>
+      {/* 1. CABECERA: Selección de Cliente y Código de Viaje para Asociar Plan */}
+      <div className="card">
+        <div className="card-header">
+          <div className="card-title-group">
+            <div className="card-icon">
+              <Users size={18} />
+            </div>
+            <div>
+              <h3 className="card-title">Asociar Plan de Cobros a Cliente y Viaje</h3>
+              <p className="card-subtitle">
+                Elegí el cliente y su código de viaje para definir libremente cuántas cuotas paga, en qué fechas y por qué importes.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+            gap: '12px',
+            alignItems: 'end'
+          }}
+        >
+          <div>
+            <label className="form-label">1. Filtrar por Cliente</label>
+            <select
+              className="select-field"
+              value={clienteFiltro}
+              onChange={(e) => handleSeleccionarCliente(e.target.value)}
+            >
+              <option value="todos">Todos los clientes ({clientesDisponibles.length})</option>
+              {clientesDisponibles.map((cli) => (
+                <option key={cli} value={cli}>
+                  {cli}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ gridColumn: 'span 2' }}>
+            <label className="form-label">2. Viaje / Código de Viaje asociado</label>
+            <select
+              className="select-field"
+              value={ventaSel}
+              onChange={(e) => setVentaSel(e.target.value)}
+            >
+              {viajesDelCliente.length === 0 && <option value="">Sin viajes registrados</option>}
+              {viajesDelCliente.map((q) => (
+                <option key={q.id} value={q.id}>
+                  [{q.id}] {q.cliente} — {q.destino || 'Sin destino'} ·{' '}
+                  {formatearMonto(Number(q.precioVentaTotalManual || q.totalVenta || 0), q.moneda || 'USD')}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {venta && !plan && (
+          <div
+            className="panel-inset"
+            style={{
+              marginTop: '14px',
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap'
+            }}
+          >
+            <div style={{ flex: 1, minWidth: '240px' }}>
+              <label className="form-label">Notas / Condiciones del plan (opcional)</label>
+              <input
+                className="input-field"
+                value={notasPlan}
+                onChange={(e) => setNotasPlan(e.target.value)}
+                placeholder="Ej. Seña inicial + 3 cuotas mensuales antes del viaje..."
+              />
+            </div>
+            <button className="btn btn-primary" onClick={crearPlan}>
+              <Plus size={16} />
+              <span>Crear plan de cobros para este viaje</span>
+            </button>
+          </div>
         )}
       </div>
 
-      {venta && (
-        <div className="card" style={{ padding: '12px', marginBottom: '16px' }}>
-          <strong>Precio de venta:</strong> {formatearNumero(totalVenta)} {moneda} ·{' '}
-          <span style={{ color: validacion.cubre ? 'var(--success)' : 'var(--danger)' }}>
-            Suma cuotas: {formatearNumero(validacion.suma)} {moneda}
-            {!validacion.cubre && ` (diferencia ${formatearNumero(validacion.diff)})`}
-          </span>
-        </div>
-      )}
-
-      {plan && (
-        <>
-          <div style={{ display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <div>
-              <label>Importe cuota</label>
-              <input type="number" value={nuevaCuota.importe} onChange={(e) => setNuevaCuota({ ...nuevaCuota, importe: e.target.value })} style={{ width: '120px' }} />
-            </div>
-            <div>
-              <label>Fecha</label>
-              <input type="date" value={nuevaCuota.fecha} onChange={(e) => setNuevaCuota({ ...nuevaCuota, fecha: e.target.value })} />
-            </div>
-            <button className="btn btn-primary" onClick={agregarCuota}><Plus size={14} /> Agregar cuota</button>
-          </div>
-
-          <table className="table" style={{ width: '100%' }}>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Importe</th>
-                <th>Fecha pactada</th>
-                <th>Original</th>
-                <th>Estado</th>
-                <th>Cobrado</th>
-                <th>Saldo</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {cuotas.length === 0 && (
-                <tr><td colSpan={8} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Sin cuotas. Agregá la primera.</td></tr>
-              )}
-              {cuotas.map((c, i) => (
-                <tr key={c.id}>
-                  <td>{i + 1}</td>
-                  <td>{formatearNumero(c.importe)}</td>
-                  <td>{c.fechaPactada}</td>
-                  <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{c.fechaOriginal || c.fechaPactada}</td>
-                  <td><span className={`badge ${c.estado === 'pagada' ? 'badge-success' : c.estado === 'vencida' ? 'badge-danger' : ''}`}>{c.estado}</span></td>
-                  <td>{formatearNumero(c.importeCobrado)}</td>
-                  <td style={{ fontWeight: 600, color: c.saldoPendiente > 0 ? 'var(--danger)' : 'inherit' }}>{formatearNumero(c.saldoPendiente)}</td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    <button className="btn btn-sm" title="Reprogramar" onClick={() => setReprog({ cuotaId: c.id, fecha: c.fechaPactada, motivo: '' })}><Clock size={14} /></button>
-                    <button className="btn btn-sm" title="Dividir" onClick={() => iniciarSplit(c)}><Split size={14} /></button>
-                    <button className="btn btn-sm btn-danger" title="Eliminar" onClick={() => eliminarCuota(c.id)}><Trash2 size={14} /></button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      )}
-
-      {/* Modal reprogramar */}
-      {reprog && (
-        <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div className="modal" style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '8px', width: '400px', maxWidth: '95vw' }}>
-            <h3 style={{ marginTop: 0 }}>Reprogramar cuota</h3>
-            <label>Nueva fecha</label>
-            <input type="date" value={reprog.fecha} onChange={(e) => setReprog({ ...reprog, fecha: e.target.value })} style={{ width: '100%', marginBottom: '8px' }} />
-            <label>Motivo</label>
-            <input type="text" value={reprog.motivo} onChange={(e) => setReprog({ ...reprog, motivo: e.target.value })} style={{ width: '100%', marginBottom: '12px' }} />
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-              <button className="btn btn-secondary" onClick={() => setReprog(null)}><X size={14} /> Cancelar</button>
-              <button className="btn btn-primary" onClick={guardarReprog}><Save size={14} /> Guardar</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal dividir */}
-      {split && (
-        <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div className="modal" style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '8px', width: '460px', maxWidth: '95vw' }}>
-            <h3 style={{ marginTop: 0 }}>Dividir cuota</h3>
-            {split.partes.map((p, i) => (
-              <div key={i} style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
-                <input type="number" placeholder="Importe" value={p.importe} onChange={(e) => {
-                  const copia = [...split.partes]; copia[i] = { ...copia[i], importe: e.target.value }; setSplit({ ...split, partes: copia });
-                }} style={{ flex: 1 }} />
-                <input type="date" value={p.fecha} onChange={(e) => {
-                  const copia = [...split.partes]; copia[i] = { ...copia[i], fecha: e.target.value }; setSplit({ ...split, partes: copia });
-                }} />
-                <button className="btn btn-sm btn-danger" onClick={() => {
-                  const copia = split.partes.filter((_, j) => j !== i); setSplit({ ...split, partes: copia });
-                }}><Trash2 size={14} /></button>
+      {/* 2. DETALLE DEL PLAN ACTIVO (Cabecera + Cuotas CRUD) */}
+      {venta && plan && (
+        <div className="card">
+          <div className="card-header">
+            <div className="card-title-group">
+              <div className="card-icon">
+                <Plane size={18} />
               </div>
-            ))}
-            <button className="btn btn-sm" onClick={() => setSplit({ ...split, partes: [...split.partes, { importe: '', fecha: split.partes[0]?.fecha || new Date().toISOString().split('T')[0] }] })}>
-              + Agregar parte
+              <div>
+                <h3 className="card-title">
+                  Plan de Cobros · {venta.cliente} ({venta.id})
+                </h3>
+                <p className="card-subtitle">
+                  {venta.destino || 'Sin destino'} · {venta.pax || 1} PAX
+                  {plan.notas ? ` · ${plan.notas}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className={`badge ${validacion.cubre ? 'badge-success' : 'badge-warning'}`}>
+                {validacion.cubre ? (
+                  <>
+                    <CheckCircle2 size={12} /> Total cubierto 100%
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle size={12} /> Diferencia: {formatearMonto(validacion.diff, moneda)}
+                  </>
+                )}
+              </span>
+              <button
+                className="btn btn-danger btn-sm"
+                onClick={() => eliminarPlan(plan.id)}
+                title="Eliminar plan completo"
+              >
+                <Trash2 size={14} />
+                <span>Eliminar plan</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Métricas resumen */}
+          <div className="metrics-strip" style={{ marginBottom: '18px' }}>
+            <div className="metric-card">
+              <div className="metric-label">Precio Final del Viaje</div>
+              <div className="metric-value">{formatearMonto(totalVenta, moneda)}</div>
+            </div>
+            <div className="metric-card">
+              <div className="metric-label">Total Planificado en Cuotas</div>
+              <div className="metric-value">{formatearMonto(validacion.suma, moneda)}</div>
+              <div className="metric-sub">
+                {validacion.cubre
+                  ? 'Cuadra exacto con la venta'
+                  : `Falta asignar ${formatearMonto(Math.max(0, totalVenta - validacion.suma), moneda)}`}
+              </div>
+            </div>
+            <div className="metric-card">
+              <div className="metric-label">Cobrado a la fecha</div>
+              <div className="metric-value" style={{ color: 'var(--success)' }}>
+                {formatearMonto(totalCobradoPlan, moneda)}
+              </div>
+            </div>
+            <div className="metric-card">
+              <div className="metric-label">Saldo por cobrar</div>
+              <div className="metric-value" style={{ color: saldoTotalPlan > 0 ? 'var(--warning)' : 'var(--success)' }}>
+                {formatearMonto(saldoTotalPlan, moneda)}
+              </div>
+            </div>
+          </div>
+
+          {/* Generador rápido de N cuotas + Nota del plan */}
+          <div
+            className="panel-inset"
+            style={{
+              marginBottom: '16px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: '10px',
+              alignItems: 'end'
+            }}
+          >
+            <div>
+              <label className="form-label">Generar N cuotas iguales</label>
+              <input
+                type="number"
+                min="1"
+                max="36"
+                className="input-field"
+                value={generador.cantidad}
+                onChange={(e) => setGenerador({ ...generador, cantidad: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">1er vencimiento</label>
+              <input
+                type="date"
+                className="input-field"
+                value={generador.fechaInicio}
+                onChange={(e) => setGenerador({ ...generador, fechaInicio: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">Frecuencia</label>
+              <select
+                className="select-field"
+                value={generador.frecuenciaDias}
+                onChange={(e) => setGenerador({ ...generador, frecuenciaDias: e.target.value })}
+              >
+                <option value="7">Semanal (cada 7 días)</option>
+                <option value="15">Quincenal (cada 15 días)</option>
+                <option value="30">Mensual (cada 30 días)</option>
+              </select>
+            </div>
+            <button className="btn btn-secondary" onClick={aplicarGeneradorCuotas}>
+              <Wand2 size={14} />
+              <span>Generar cuotas</span>
             </button>
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '12px' }}>
-              <button className="btn btn-secondary" onClick={() => setSplit(null)}><X size={14} /> Cancelar</button>
-              <button className="btn btn-primary" onClick={guardarSplit}><Save size={14} /> Dividir</button>
+            <div>
+              <label className="form-label">Nota del plan</label>
+              <input
+                className="input-field"
+                value={plan.notas || ''}
+                onChange={(e) => actualizarNotasPlan(e.target.value)}
+                placeholder="Acuerdo con el cliente..."
+              />
+            </div>
+          </div>
+
+          {/* Formulario manual de carga de cuota (Detalle) */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1.4fr 1fr 1fr auto auto',
+              gap: '10px',
+              alignItems: 'end',
+              marginBottom: '16px'
+            }}
+          >
+            <div>
+              <label className="form-label">Concepto / Detalle de la cuota</label>
+              <input
+                className="input-field"
+                value={nuevaCuota.concepto}
+                onChange={(e) => setNuevaCuota({ ...nuevaCuota, concepto: e.target.value })}
+                placeholder={`Ej. Seña, Cuota ${cuotas.length + 1}, Saldo...`}
+              />
+            </div>
+            <div>
+              <label className="form-label">Importe ({moneda})</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                className="input-field mono"
+                value={nuevaCuota.importe}
+                onChange={(e) => setNuevaCuota({ ...nuevaCuota, importe: e.target.value })}
+                placeholder="0.00"
+              />
+            </div>
+            <div>
+              <label className="form-label">Fecha de vencimiento</label>
+              <input
+                type="date"
+                className="input-field"
+                value={nuevaCuota.fecha}
+                onChange={(e) => setNuevaCuota({ ...nuevaCuota, fecha: e.target.value })}
+              />
+            </div>
+            <button className="btn btn-primary" onClick={agregarCuota}>
+              <Plus size={15} />
+              <span>Agregar cuota</span>
+            </button>
+            {totalVenta - validacion.suma > 0.01 && (
+              <button
+                className="btn btn-outline"
+                onClick={agregarCuotaPorRestante}
+                title="Crea una cuota con el saldo restante sin asignar"
+              >
+                + Por el saldo ({formatearMonto(totalVenta - validacion.suma, moneda)})
+              </button>
+            )}
+          </div>
+
+          {/* Tabla Detalle de Cuotas */}
+          <div className="jf-table-wrap">
+            <table className="jf-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Concepto</th>
+                  <th>Fecha pactada</th>
+                  <th>Fecha original</th>
+                  <th style={{ textAlign: 'right' }}>Importe</th>
+                  <th style={{ textAlign: 'right' }}>Cobrado</th>
+                  <th style={{ textAlign: 'right' }}>Saldo</th>
+                  <th>Estado</th>
+                  <th style={{ textAlign: 'right' }}>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cuotas.length === 0 && (
+                  <tr>
+                    <td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px' }}>
+                      Sin cuotas cargadas todavía. Usá el generador o agregá cuotas manualmente arriba.
+                    </td>
+                  </tr>
+                )}
+                {cuotas.map((c, i) => (
+                  <tr key={c.id}>
+                    <td>
+                      <strong>{i + 1}</strong>
+                    </td>
+                    <td>
+                      <strong>{c.concepto || `Cuota ${i + 1}`}</strong>
+                      {c.motivo && (
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{c.motivo}</div>
+                      )}
+                    </td>
+                    <td>{formatFechaLarga(c.fechaPactada)}</td>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                      {c.fechaOriginal && c.fechaOriginal !== c.fechaPactada
+                        ? formatFechaLarga(c.fechaOriginal)
+                        : '—'}
+                    </td>
+                    <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                      {formatearMonto(c.importe, moneda)}
+                    </td>
+                    <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>
+                      {formatearMonto(c.importeCobrado, moneda)}
+                    </td>
+                    <td
+                      className="mono"
+                      style={{
+                        textAlign: 'right',
+                        fontWeight: 700,
+                        color: c.saldoPendiente > 0 ? 'var(--danger)' : 'var(--success)'
+                      }}
+                    >
+                      {formatearMonto(c.saldoPendiente, moneda)}
+                    </td>
+                    <td>
+                      <span className={`badge ${ESTADO_BADGE[c.estado] || 'badge-neutral'}`}>{c.estado}</span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', gap: '4px' }}>
+                        <button
+                          className="btn btn-secondary btn-sm btn-icon-only"
+                          title="Editar importe o fecha"
+                          onClick={() =>
+                            setEditandoCuota({
+                              id: c.id,
+                              concepto: c.concepto || `Cuota ${i + 1}`,
+                              importe: String(c.importe),
+                              fechaPactada: c.fechaPactada
+                            })
+                          }
+                        >
+                          <Edit2 size={13} />
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm btn-icon-only"
+                          title="Reprogramar fecha"
+                          onClick={() => setReprog({ cuotaId: c.id, fecha: c.fechaPactada, motivo: c.motivo || '' })}
+                        >
+                          <Clock size={13} />
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm btn-icon-only"
+                          title="Dividir cuota en partes"
+                          onClick={() => iniciarSplit(c)}
+                        >
+                          <Split size={13} />
+                        </button>
+                        <button
+                          className="btn btn-danger btn-sm btn-icon-only"
+                          title="Eliminar cuota"
+                          onClick={() => eliminarCuota(c.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 3. LISTADO DE CABECERAS: Todos los Planes de Cobro Creados */}
+      <div className="card">
+        <div className="card-header">
+          <div className="card-title-group">
+            <div className="card-icon">
+              <Calendar size={18} />
+            </div>
+            <div>
+              <h3 className="card-title">Planes de Cobro Registrados ({planes.length})</h3>
+              <p className="card-subtitle">
+                Vista general de todos los planes asociados a clientes y sus códigos de viaje
+              </p>
+            </div>
+          </div>
+
+          <div style={{ position: 'relative', minWidth: '240px' }}>
+            <Search
+              size={14}
+              style={{
+                position: 'absolute',
+                left: '10px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--text-muted)'
+              }}
+            />
+            <input
+              className="input-field"
+              style={{ paddingLeft: '30px', height: '34px' }}
+              placeholder="Buscar cliente o código..."
+              value={busquedaCabecera}
+              onChange={(e) => setBusquedaCabecera(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {cabecerasFiltradas.length === 0 ? (
+          <div className="empty-state">
+            <h3>No hay planes de cobro registrados</h3>
+            <p>Seleccioná un cliente y su viaje arriba para crear el primer plan en cuotas.</p>
+          </div>
+        ) : (
+          <div className="jf-table-wrap">
+            <table className="jf-table">
+              <thead>
+                <tr>
+                  <th>Código Viaje</th>
+                  <th>Cliente</th>
+                  <th>Destino</th>
+                  <th style={{ textAlign: 'right' }}>Total Viaje</th>
+                  <th style={{ textAlign: 'center' }}>Cuotas</th>
+                  <th style={{ textAlign: 'right' }}>Planificado</th>
+                  <th style={{ textAlign: 'right' }}>Cobrado</th>
+                  <th style={{ textAlign: 'right' }}>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cabecerasFiltradas.map((row) => {
+                  const esActivo = row.plan.ventaId === ventaSel;
+                  return (
+                    <tr
+                      key={row.plan.id}
+                      style={{ background: esActivo ? 'var(--primary-soft)' : undefined }}
+                    >
+                      <td>
+                        <strong className="mono">{row.plan.ventaId}</strong>
+                      </td>
+                      <td>
+                        <strong>{row.cliente}</strong>
+                      </td>
+                      <td>{row.destino}</td>
+                      <td className="mono" style={{ textAlign: 'right' }}>
+                        {formatearMonto(row.totalVenta, row.moneda)}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span className="badge badge-info">{row.cuotasCount}</span>
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right' }}>
+                        {formatearMonto(row.cov.suma, row.moneda)}
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>
+                        {formatearMonto(row.cobrado, row.moneda)}
+                      </td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px' }}>
+                          <button
+                            className={`btn btn-sm ${esActivo ? 'btn-primary' : 'btn-secondary'}`}
+                            onClick={() => setVentaSel(row.plan.ventaId)}
+                          >
+                            {esActivo ? 'Editando' : 'Abrir'}
+                          </button>
+                          <button
+                            className="btn btn-danger btn-sm btn-icon-only"
+                            onClick={() => eliminarPlan(row.plan.id)}
+                            title="Eliminar plan"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Modal: Editar cuota */}
+      {editandoCuota && (
+        <div className="modal-backdrop" onClick={() => setEditandoCuota(null)}>
+          <div className="modal-content" style={{ maxWidth: '460px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title">Editar cuota</h3>
+              <button className="modal-close-btn" onClick={() => setEditandoCuota(null)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label className="form-label">Concepto</label>
+                <input
+                  className="input-field"
+                  value={editandoCuota.concepto}
+                  onChange={(e) => setEditandoCuota({ ...editandoCuota, concepto: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="form-label">Importe ({moneda})</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  className="input-field mono"
+                  value={editandoCuota.importe}
+                  onChange={(e) => setEditandoCuota({ ...editandoCuota, importe: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="form-label">Fecha pactada</label>
+                <input
+                  type="date"
+                  className="input-field"
+                  value={editandoCuota.fechaPactada}
+                  onChange={(e) => setEditandoCuota({ ...editandoCuota, fechaPactada: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={() => setEditandoCuota(null)}>
+                <X size={14} /> Cancelar
+              </button>
+              <button className="btn btn-primary" onClick={guardarEdicionCuota}>
+                <Save size={14} /> Guardar cambios
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Reprogramar cuota */}
+      {reprog && (
+        <div className="modal-backdrop" onClick={() => setReprog(null)}>
+          <div className="modal-content" style={{ maxWidth: '440px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title">Reprogramar cuota</h3>
+              <button className="modal-close-btn" onClick={() => setReprog(null)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label className="form-label">Nueva fecha</label>
+                <input
+                  type="date"
+                  className="input-field"
+                  value={reprog.fecha}
+                  onChange={(e) => setReprog({ ...reprog, fecha: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="form-label">Motivo</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={reprog.motivo}
+                  onChange={(e) => setReprog({ ...reprog, motivo: e.target.value })}
+                  placeholder="Ej. Pedido del cliente"
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={() => setReprog(null)}>
+                <X size={14} /> Cancelar
+              </button>
+              <button className="btn btn-primary" onClick={guardarReprog}>
+                <Save size={14} /> Guardar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Dividir cuota */}
+      {split && (
+        <div className="modal-backdrop" onClick={() => setSplit(null)}>
+          <div className="modal-content" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title">Dividir cuota en partes</h3>
+              <button className="modal-close-btn" onClick={() => setSplit(null)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {split.partes.map((p, i) => (
+                <div key={i} style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    type="number"
+                    className="input-field mono"
+                    placeholder="Importe"
+                    value={p.importe}
+                    onChange={(e) => {
+                      const copia = [...split.partes];
+                      copia[i] = { ...copia[i], importe: e.target.value };
+                      setSplit({ ...split, partes: copia });
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                  <input
+                    type="date"
+                    className="input-field"
+                    value={p.fecha}
+                    onChange={(e) => {
+                      const copia = [...split.partes];
+                      copia[i] = { ...copia[i], fecha: e.target.value };
+                      setSplit({ ...split, partes: copia });
+                    }}
+                  />
+                  <button
+                    className="btn btn-danger btn-sm btn-icon-only"
+                    onClick={() => {
+                      const copia = split.partes.filter((_, j) => j !== i);
+                      setSplit({ ...split, partes: copia });
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+              <div>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    setSplit({
+                      ...split,
+                      partes: [
+                        ...split.partes,
+                        { importe: '', fecha: split.partes[0]?.fecha || hoyISO() }
+                      ]
+                    })
+                  }
+                >
+                  <Plus size={13} /> Agregar parte
+                </button>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={() => setSplit(null)}>
+                <X size={14} /> Cancelar
+              </button>
+              <button className="btn btn-primary" onClick={guardarSplit}>
+                <Save size={14} /> Dividir
+              </button>
             </div>
           </div>
         </div>

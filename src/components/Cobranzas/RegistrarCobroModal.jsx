@@ -9,31 +9,27 @@
 
 import React, { useId, useMemo, useRef, useState } from 'react';
 import {
-  Info, CheckCircle2, TrendingUp, Wallet, ReceiptText, CreditCard,
-  Plus, Trash2, AlertTriangle
+  Info, CheckCircle2, TrendingUp, ReceiptText, CreditCard, AlertTriangle
 } from 'lucide-react';
 import {
   analizarRegistroCobro,
   imputarPagosPorViaje,
-  serviciosPendientesDeCliente,
-  serviciosDeCotizacion,
-  MONEDAS_COBRO,
   MEDIOS_COBRO
 } from '../../services/cobroService';
-import { formatearMonto, hoyISO } from '../../services/calendarioService';
+import { formatearMonto, formatFechaLarga, hoyISO } from '../../services/calendarioService';
 import { recalcularCuotas, aplicacionesDesdePagos } from '../../services/planCobroService';
 import { useModalA11y } from '../../hooks/useModalA11y';
 
-const TIPOS_COBRO = [
-  { value: 'general', label: 'A cuenta', icon: Wallet, hint: 'Se reparte entre sus viajes por fecha (FIFO)' },
-  { value: 'paquete', label: 'Un viaje', icon: ReceiptText, hint: 'Una operación cubre esa cotización' },
-  { value: 'servicios', label: 'Por servicios', icon: CreditCard, hint: 'Vuelo, hotel, traslados… en distintas monedas' }
-];
+function generarComprobanteAutomatico(pagosClientes = [], fecha = hoyISO()) {
+  const f = String(fecha || hoyISO()).replace(/-/g, '').slice(2);
+  const seq = String((pagosClientes || []).length + 1).padStart(3, '0');
+  return `REC-${f}-${seq}`;
+}
 
-const pagoVacio = () => ({
+const pagoVacio = (numeroOperacion = '') => ({
   cliente: '',
   clienteId: '',
-  tipo: 'general',
+  tipo: 'paquete',
   cotizacionId: '',
   codigoTicket: '',
   cuotaId: '',
@@ -43,13 +39,14 @@ const pagoVacio = () => ({
   equivalente: '',
   fecha: hoyISO(),
   medio: 'Transferencia',
-  numeroOperacion: '',
+  numeroOperacion,
   nota: '',
   enCaja: true
 });
 
-function crearFormInicial(cobro, clienteInicial) {
-  const base = pagoVacio();
+function crearFormInicial(cobro, clienteInicial, pagosClientes = []) {
+  const numComp = generarComprobanteAutomatico(pagosClientes, hoyISO());
+  const base = pagoVacio(numComp);
   if (cobro) {
     return {
       ...base,
@@ -57,11 +54,11 @@ function crearFormInicial(cobro, clienteInicial) {
       clienteId: cobro.clienteId || '',
       tipo: 'paquete',
       cotizacionId: cobro.cotizacionId,
-      codigoTicket: cobro.codigoTicket || '',
+      codigoTicket: cobro.codigoTicket || (cobro.cotizacionId ? String(cobro.cotizacionId).replace(/^COT-/, 'TK-') : ''),
       cuotaId: cobro.cuotaId || '',
       cuotaConcepto: cobro.cuotaConcepto || '',
       monto: String(Math.round(Math.max(Number(cobro.saldo) || 0, 0) * 100) / 100),
-      moneda: cobro.moneda || 'USD'
+      moneda: 'USD'
     };
   }
   return { ...base, cliente: clienteInicial || '' };
@@ -93,9 +90,7 @@ export default function RegistrarCobroModal({
   const titleId = `${uid}-titulo`;
   useModalA11y(true, onCerrar, rootRef);
 
-  const [form, setForm] = useState(() => crearFormInicial(cobro, clienteInicial));
-  const [lineas, setLineas] = useState([]);
-  const [servicioElegido, setServicioElegido] = useState('');
+  const [form, setForm] = useState(() => crearFormInicial(cobro, clienteInicial, pagosClientes));
 
   const cobrosImputados = useMemo(
     () => imputarPagosPorViaje(cobros, pagosClientes),
@@ -105,65 +100,64 @@ export default function RegistrarCobroModal({
     () => cobrosImputados.filter((c) => c.cliente === form.cliente),
     [cobrosImputados, form.cliente]
   );
-  const monedaDelViaje = useMemo(
-    () => viajesDelCliente.find((c) => c.cotizacionId === form.cotizacionId)?.moneda
-      || viajesDelCliente[0]?.moneda
-      || 'USD',
+  const viajeSeleccionado = useMemo(
+    () => viajesDelCliente.find((c) => c.cotizacionId === form.cotizacionId) || null,
     [viajesDelCliente, form.cotizacionId]
   );
+  const monedaDelViaje = 'USD';
 
-  const serviciosDisponibles = useMemo(() => {
-    if (!form.cliente) return [];
-    if (form.tipo === 'paquete') {
-      const quote = cotizaciones.find((q) => q.id === form.cotizacionId);
-      return quote ? serviciosDeCotizacion(quote) : [];
-    }
-    return serviciosPendientesDeCliente(cotizaciones, form.cliente);
-  }, [cotizaciones, form.cliente, form.cotizacionId, form.tipo]);
+  const planDelViaje = useMemo(
+    () => (form.cotizacionId ? (planesCobro || []).find((p) => p.ventaId === form.cotizacionId) || null : null),
+    [planesCobro, form.cotizacionId]
+  );
 
-  const cuotasDelViaje = useMemo(() => {
-    if (!form.cotizacionId) return [];
-    const plan = (planesCobro || []).find((p) => p.ventaId === form.cotizacionId);
-    if (!plan || !Array.isArray(plan.cuotas)) return [];
+  const todasCuotasPlan = useMemo(() => {
+    if (!planDelViaje || !Array.isArray(planDelViaje.cuotas)) return [];
     const apps = aplicacionesDesdePagos(pagosClientes, form.cotizacionId);
-    return recalcularCuotas(plan.cuotas, apps).filter(
-      (c) => c.estado !== 'dividida' && c.estado !== 'cancelada' && Number(c.saldoPendiente) > 0.005
+    return recalcularCuotas(planDelViaje.cuotas, apps).filter(
+      (c) => c.estado !== 'dividida' && c.estado !== 'cancelada'
     );
-  }, [planesCobro, pagosClientes, form.cotizacionId]);
+  }, [planDelViaje, pagosClientes, form.cotizacionId]);
 
-  const borrador = useMemo(() => ({ ...form, lineasServicio: lineas }), [form, lineas]);
+  const cuotasDelViaje = useMemo(
+    () => todasCuotasPlan.filter((c) => Number(c.saldoPendiente) > 0.005),
+    [todasCuotasPlan]
+  );
+
+  const cuotaReferencia = useMemo(
+    () => cuotasDelViaje.find((c) => c.id === form.cuotaId) || null,
+    [cuotasDelViaje, form.cuotaId]
+  );
+
+  const borrador = useMemo(() => ({ ...form, lineasServicio: [] }), [form]);
   const analisis = useMemo(
     () => analizarRegistroCobro(borrador, { cobros, pagosClientes, cotizaciones }),
     [borrador, cobros, pagosClientes, cotizaciones]
-  );
-  const totalesLineas = useMemo(
-    () => lineas.reduce((acc, l) => {
-      const moneda = l.moneda || 'USD';
-      acc[moneda] = (acc[moneda] || 0) + (Number(l.monto) || 0);
-      return acc;
-    }, {}),
-    [lineas]
   );
 
   const cambiarForm = (campo, valor) => {
     setForm((prev) => {
       const next = { ...prev, [campo]: valor };
       if (campo === 'cliente') {
-        next.cotizacionId = '';
-        next.codigoTicket = '';
+        const primerViaje = cobrosImputados.find((c) => c.cliente === valor && c.saldo > 0.005)
+          || cobrosImputados.find((c) => c.cliente === valor)
+          || null;
+        next.cotizacionId = primerViaje?.cotizacionId || '';
+        next.codigoTicket = primerViaje?.codigoTicket || (primerViaje?.cotizacionId ? String(primerViaje.cotizacionId).replace(/^COT-/, 'TK-') : '');
+        next.clienteId = primerViaje?.clienteId || '';
         next.cuotaId = '';
         next.cuotaConcepto = '';
-        const matchViaje = cobrosImputados.find((c) => c.cliente === valor);
-        next.clienteId = matchViaje?.clienteId || '';
+        next.monto = primerViaje ? String(Math.round(Math.max(Number(primerViaje.saldo) || 0, 0) * 100) / 100) : '';
       }
-      if (campo === 'cotizacionId' && prev.tipo === 'paquete') {
+      if (campo === 'cotizacionId') {
         const viaje = viajesDelCliente.find((c) => c.cotizacionId === valor);
         next.cuotaId = '';
         next.cuotaConcepto = '';
         if (viaje) {
-          next.moneda = viaje.moneda || 'USD';
-          next.codigoTicket = viaje.codigoTicket || '';
+          next.moneda = 'USD';
+          next.codigoTicket = viaje.codigoTicket || (viaje.cotizacionId ? String(viaje.cotizacionId).replace(/^COT-/, 'TK-') : '');
           next.clienteId = viaje.clienteId || prev.clienteId || '';
+          next.monto = String(Math.round(Math.max(Number(viaje.saldo) || 0, 0) * 100) / 100);
         }
       }
       if (campo === 'cuotaId') {
@@ -173,35 +167,13 @@ export default function RegistrarCobroModal({
           next.monto = String(Math.round(Math.max(Number(cuota.saldoPendiente) || 0, 0) * 100) / 100);
         } else {
           next.cuotaConcepto = '';
+          if (viajeSeleccionado) {
+            next.monto = String(Math.round(Math.max(Number(viajeSeleccionado.saldo) || 0, 0) * 100) / 100);
+          }
         }
       }
       return next;
     });
-  };
-
-  const agregarServicio = () => {
-    const servicio = serviciosDisponibles.find((s) => `${s.cotizacionId}::${s.itemId}` === servicioElegido);
-    if (!servicio) return;
-    const yaAgregado = lineas.some((l) => l.cotizacionId === servicio.cotizacionId && l.itemId === servicio.itemId);
-    if (yaAgregado) return;
-    setLineas((prev) => [
-      ...prev,
-      {
-        key: `${servicio.cotizacionId}::${servicio.itemId}`,
-        cotizacionId: servicio.cotizacionId,
-        itemId: servicio.itemId,
-        concepto: servicio.concepto,
-        monto: String(servicio.monto),
-        moneda: servicio.moneda,
-        equivalente: '',
-        descripcion: ''
-      }
-    ]);
-    setServicioElegido('');
-  };
-
-  const actualizarLinea = (key, campo, valor) => {
-    setLineas((prev) => prev.map((l) => (l.key === key ? { ...l, [campo]: valor } : l)));
   };
 
   const guardar = () => {
@@ -212,13 +184,12 @@ export default function RegistrarCobroModal({
   };
 
   const { resumenCliente } = analisis;
-  const progreso = resumenCliente.total > 0
-    ? Math.min(100, (resumenCliente.pagado / resumenCliente.total) * 100)
-    : 0;
-  const montoValido = form.tipo === 'servicios'
-    ? lineas.some((l) => Number(l.monto) > 0)
-    : Number(form.monto) > 0;
-  const puedeGuardar = Boolean(form.cliente) && montoValido && analisis.listoParaGuardar;
+  const baseTotal = viajeSeleccionado ? Number(viajeSeleccionado.montoTotal) || 0 : resumenCliente.total;
+  const basePagado = viajeSeleccionado ? Number(viajeSeleccionado.pagado) || 0 : resumenCliente.pagado;
+  const baseSaldo = viajeSeleccionado ? Math.max(Number(viajeSeleccionado.saldo) || 0, 0) : resumenCliente.saldo;
+  const progreso = baseTotal > 0 ? Math.min(100, (basePagado / baseTotal) * 100) : 0;
+  const montoValido = Number(form.monto) > 0;
+  const puedeGuardar = Boolean(form.cliente) && Boolean(form.cotizacionId) && montoValido && analisis.listoParaGuardar;
 
   return (
     <div className="modal-backdrop" onClick={onCerrar}>
@@ -246,205 +217,117 @@ export default function RegistrarCobroModal({
         <div className="modal-body jf-cobro-body">
           {/* -------------------- Formulario -------------------- */}
           <div className="jf-cobro-form">
-            <div>
-              <label htmlFor={`${uid}-cliente`} className="form-label">Cliente</label>
-              <select id={`${uid}-cliente`} className="select-field" value={form.cliente} onChange={(e) => cambiarForm('cliente', e.target.value)}>
-                <option value="">Seleccionar cliente...</option>
-                {clientesUnicos.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-
-            <div>
-              <label className="form-label" style={{ marginBottom: '6px' }}>¿Qué cubre este pago?</label>
-              <div className="jf-cobro-tipos">
-                {TIPOS_COBRO.map((tipo) => {
-                  const Icon = tipo.icon;
-                  const activo = form.tipo === tipo.value;
-                  return (
-                    <button
-                      key={tipo.value}
-                      type="button"
-                      className={`btn ${activo ? 'btn-primary' : 'btn-secondary'} btn-sm`}
-                      style={{ justifyContent: 'flex-start', textAlign: 'left', height: 'auto', padding: '8px' }}
-                      onClick={() => { cambiarForm('tipo', tipo.value); setLineas([]); }}
-                    >
-                      <Icon size={14} />
-                      <span>
-                        <strong style={{ display: 'block' }}>{tipo.label}</strong>
-                        <small style={{ display: 'block', fontWeight: 400, opacity: 0.8 }}>{tipo.hint}</small>
-                      </span>
-                    </button>
-                  );
-                })}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 12px', borderRadius: '8px', background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <ReceiptText size={15} style={{ color: 'var(--primary)' }} />
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Comprobante automático:</span>
+                <strong className="mono" style={{ fontSize: '0.84rem' }}>{form.numeroOperacion}</strong>
               </div>
+              {form.codigoTicket && (
+                <span className="badge badge-neutral mono">Ticket {form.codigoTicket}</span>
+              )}
             </div>
 
-            {form.tipo === 'paquete' && (
+            {cobro ? (
+              <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                  Cliente y paquete seleccionado
+                </div>
+                <div style={{ fontWeight: 700, fontSize: '0.96rem', marginTop: '2px' }}>{form.cliente}</div>
+                {viajeSeleccionado && (
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                    {viajeSeleccionado.concepto} · <span className="mono">{viajeSeleccionado.cotizacionId}</span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor={`${uid}-cliente`} className="form-label">Cliente</label>
+                  <select id={`${uid}-cliente`} className="select-field" value={form.cliente} onChange={(e) => cambiarForm('cliente', e.target.value)}>
+                    <option value="">Seleccionar cliente...</option>
+                    {clientesUnicos.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor={`${uid}-viaje`} className="form-label">Paquete / Ticket asociado</label>
+                  <select id={`${uid}-viaje`} className="select-field" value={form.cotizacionId} onChange={(e) => cambiarForm('cotizacionId', e.target.value)}>
+                    <option value="">Seleccionar viaje...</option>
+                    {viajesDelCliente.map((c) => (
+                      <option key={c.cotizacionId} value={c.cotizacionId}>
+                        {c.codigoTicket ? `[${c.codigoTicket}] ` : ''}{c.concepto} — saldo {formatearMonto(c.saldo, 'USD')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+
+            {cuotasDelViaje.length > 0 && (
               <div>
-                <label htmlFor={`${uid}-viaje`} className="form-label">Viaje / Ticket que cubre el pago</label>
-                <select id={`${uid}-viaje`} className="select-field" value={form.cotizacionId} onChange={(e) => cambiarForm('cotizacionId', e.target.value)}>
-                  <option value="">Seleccionar viaje...</option>
-                  {viajesDelCliente.map((c) => (
-                    <option key={c.cotizacionId} value={c.cotizacionId}>
-                      {c.codigoTicket ? `[${c.codigoTicket}] ` : ''}{c.concepto} — saldo {formatearMonto(c.saldo, c.moneda)}
+                <label htmlFor={`${uid}-cuota`} className="form-label">Cuota a la que corresponde este pago</label>
+                <select id={`${uid}-cuota`} className="select-field" value={form.cuotaId} onChange={(e) => cambiarForm('cuotaId', e.target.value)}>
+                  <option value="">Pago general al saldo del viaje (sin cuota específica)</option>
+                  {cuotasDelViaje.map((cuota) => (
+                    <option key={cuota.id} value={cuota.id}>
+                      {cuota.concepto || `Cuota ${cuota.numero}`} · vence {(cuota.fechaPactada || cuota.fechaVencimiento || '').split('-').reverse().join('/')} · saldo {formatearMonto(cuota.saldoPendiente, 'USD')}
                     </option>
                   ))}
                 </select>
-                {cuotasDelViaje.length > 0 && (
-                  <div style={{ marginTop: '8px' }}>
-                    <label htmlFor={`${uid}-cuota`} className="form-label">Cuota del plan a imputar</label>
-                    <select id={`${uid}-cuota`} className="select-field" value={form.cuotaId} onChange={(e) => cambiarForm('cuotaId', e.target.value)}>
-                      <option value="">Pago general al viaje (sin cuota específica)</option>
-                      {cuotasDelViaje.map((cuota) => (
-                        <option key={cuota.id} value={cuota.id}>
-                          {cuota.concepto || `Cuota ${cuota.numero}`} · vence {(cuota.fechaPactada || cuota.fechaVencimiento || '').split('-').reverse().join('/')} · saldo {formatearMonto(cuota.saldoPendiente, monedaDelViaje)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                {form.cotizacionId && (
-                  <div className="jf-cobro-chips">
-                    {form.codigoTicket && <span className="badge badge-neutral">Ticket {form.codigoTicket}</span>}
-                    <span className="badge badge-info">Total {formatearMonto(viajesDelCliente.find((c) => c.cotizacionId === form.cotizacionId)?.montoTotal || 0, monedaDelViaje)}</span>
-                    <span className="badge badge-info">Pendiente {formatearMonto(viajesDelCliente.find((c) => c.cotizacionId === form.cotizacionId)?.saldo || 0, monedaDelViaje)}</span>
-                  </div>
-                )}
               </div>
             )}
 
+            {/* Cuadro destacado de monto en USD */}
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: '10px',
+                border: '1.5px solid rgba(13, 148, 136, 0.35)',
+                background: 'rgba(13, 148, 136, 0.05)'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <label htmlFor={`${uid}-monto`} className="form-label" style={{ margin: 0, fontWeight: 700, color: '#0f766e' }}>
+                  Monto que paga el cliente
+                </label>
+                <span className="badge badge-info mono">USD (Dólares)</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span className="mono" style={{ fontWeight: 700, fontSize: '1.1rem', color: '#0f766e' }}>US$</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  id={`${uid}-monto`}
+                  className={`input-field mono ${Number(form.monto) > 0 && analisis.nivel === 'danger' ? 'jf-cobro-invalid' : ''}`}
+                  style={{ fontSize: '1.2rem', fontWeight: 700 }}
+                  value={form.monto}
+                  onChange={(e) => cambiarForm('monto', e.target.value)}
+                  placeholder="0.00"
+                />
+              </div>
+            </div>
+
             <div className="jf-cobro-grid">
               <div>
-                <label htmlFor={`${uid}-operacion`} className="form-label">Nº de operación / comprobante</label>
+                <label htmlFor={`${uid}-fecha`} className="form-label">Fecha de pago (hoy)</label>
                 <input
-                  id={`${uid}-operacion`}
+                  id={`${uid}-fecha`}
+                  type="date"
                   className="input-field"
-                  value={form.numeroOperacion}
-                  onChange={(e) => cambiarForm('numeroOperacion', e.target.value)}
-                  placeholder="Ej. 0000123456"
+                  value={form.fecha}
+                  readOnly
+                  title="La fecha del cobro se registra automáticamente con el día de hoy"
                 />
               </div>
               <div>
-                <label htmlFor={`${uid}-fecha`} className="form-label">Fecha del pago</label>
-                <input id={`${uid}-fecha`} type="date" className="input-field" value={form.fecha} onChange={(e) => cambiarForm('fecha', e.target.value)} />
-              </div>
-              <div>
-                <label htmlFor={`${uid}-medio`} className="form-label">Medio</label>
+                <label htmlFor={`${uid}-medio`} className="form-label">Medio de pago</label>
                 <select id={`${uid}-medio`} className="select-field" value={form.medio} onChange={(e) => cambiarForm('medio', e.target.value)}>
                   {MEDIOS_COBRO.map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </div>
             </div>
-
-            {form.tipo !== 'servicios' ? (
-              <div className="jf-cobro-grid">
-                <div>
-                  <label htmlFor={`${uid}-monto`} className="form-label">Monto pagado</label>
-                  <input
-                    type="number" step="0.01" min="0"
-                    id={`${uid}-monto`}
-                    className={`input-field ${Number(form.monto) > 0 && analisis.nivel === 'danger' ? 'jf-cobro-invalid' : ''}`}
-                    value={form.monto}
-                    onChange={(e) => cambiarForm('monto', e.target.value)}
-                    placeholder="0.00"
-                  />
-                </div>
-                <div>
-                  <label htmlFor={`${uid}-moneda`} className="form-label">Moneda</label>
-                  <select id={`${uid}-moneda`} className="select-field" value={form.moneda} onChange={(e) => cambiarForm('moneda', e.target.value)}>
-                    {MONEDAS_COBRO.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </div>
-                {form.moneda !== monedaDelViaje && (
-                  <div>
-                    <label htmlFor={`${uid}-equivalente`} className="form-label">Equivalente en {monedaDelViaje}</label>
-                    <input
-                      type="number" step="0.01" min="0"
-                      id={`${uid}-equivalente`}
-                      className="input-field"
-                      value={form.equivalente}
-                      onChange={(e) => cambiarForm('equivalente', e.target.value)}
-                      placeholder="Para imputar al saldo"
-                    />
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="panel-inset">
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', alignItems: 'flex-end' }}>
-                  <div style={{ flex: 1 }}>
-                    <label className="form-label">Agregar servicio</label>
-                    <select
-                      className="select-field"
-                      value={servicioElegido}
-                      onChange={(e) => setServicioElegido(e.target.value)}
-                      disabled={!form.cliente}
-                    >
-                      <option value="">Elegir vuelo, hotel, traslado…</option>
-                      {serviciosDisponibles.map((s) => (
-                        <option key={`${s.cotizacionId}::${s.itemId}`} value={`${s.cotizacionId}::${s.itemId}`}>
-                          {s.concepto} — {formatearMonto(s.monto, s.moneda)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button className="btn btn-secondary btn-sm" onClick={agregarServicio} disabled={!servicioElegido}>
-                    <Plus size={14} /> Agregar
-                  </button>
-                </div>
-
-                {lineas.length === 0 ? (
-                  <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: 0 }}>
-                    Agregá una línea por cada parte del pago (por ejemplo vuelo en USD y hotel en ARS).
-                  </p>
-                ) : (
-                  <>
-                    <div className="jf-table-wrap">
-                      <table className="jf-table">
-                        <caption className="sr-only">Servicios imputados al cobro con su monto y moneda</caption>
-                        <thead>
-                          <tr>
-                            <th scope="col">Servicio</th>
-                            <th scope="col" style={{ width: '110px' }}>Monto</th>
-                            <th scope="col" style={{ width: '90px' }}>Moneda</th>
-                            <th scope="col" style={{ width: '120px' }}>Equiv.</th>
-                            <th scope="col"></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {lineas.map((l) => (
-                            <tr key={l.key}>
-                              <td style={{ fontSize: '0.85rem' }}>{l.concepto}</td>
-                              <td>
-                                <input type="number" step="0.01" min="0" className="input-field" value={l.monto} onChange={(e) => actualizarLinea(l.key, 'monto', e.target.value)} />
-                              </td>
-                              <td>
-                                <select className="select-field" value={l.moneda} onChange={(e) => actualizarLinea(l.key, 'moneda', e.target.value)}>
-                                  {MONEDAS_COBRO.map((m) => <option key={m} value={m}>{m}</option>)}
-                                </select>
-                              </td>
-                              <td>
-                                <input type="number" step="0.01" min="0" className="input-field" value={l.equivalente} onChange={(e) => actualizarLinea(l.key, 'equivalente', e.target.value)} placeholder="opcional" />
-                              </td>
-                              <td>
-                                <button className="btn btn-danger btn-sm" onClick={() => setLineas((prev) => prev.filter((x) => x.key !== l.key))} title="Quitar línea" aria-label={`Quitar línea de ${l.concepto}`}>
-                                  <Trash2 size={13} />
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="jf-cobro-chips">
-                      {Object.entries(totalesLineas).map(([moneda, total]) => (
-                        <span key={moneda} className="badge badge-info">Total {moneda}: {formatearMonto(total, moneda)}</span>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
 
             <div>
               <label className="form-label">Nota / observación</label>
@@ -453,14 +336,19 @@ export default function RegistrarCobroModal({
                 rows="2"
                 value={form.nota}
                 onChange={(e) => cambiarForm('nota', e.target.value)}
-                placeholder="Ej. Pagó señal de aéreos, falta hotel…"
+                placeholder="Ej. Pagó cuota por transferencia bancaria…"
               />
             </div>
 
-            <label className="jf-cobro-check">
-              <input type="checkbox" checked={form.enCaja} onChange={(e) => cambiarForm('enCaja', e.target.checked)} />
-              Poner en caja (marcar como ingresado)
-            </label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <label className="jf-cobro-check">
+                <input type="checkbox" checked={form.enCaja} onChange={(e) => cambiarForm('enCaja', e.target.checked)} />
+                Impactar en caja (dinero ingresado en caja)
+              </label>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', paddingLeft: '22px' }}>
+                Este cobro siempre impacta en la contabilidad, saldos y plan de cuotas del cliente.
+              </span>
+            </div>
           </div>
 
           {/* -------------------- Panel de análisis -------------------- */}
@@ -472,34 +360,89 @@ export default function RegistrarCobroModal({
             </div>
 
             <div className="panel-inset">
-              <div className="jf-cobro-label">Situación del cliente · {resumenCliente.moneda}</div>
+              <div className="jf-cobro-label">
+                Situación del cliente · {form.cliente || 'Sin seleccionar'} · USD
+              </div>
+              {viajeSeleccionado && (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '8px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <div>
+                    <strong>{viajeSeleccionado.concepto}</strong>
+                    {form.codigoTicket && <span className="mono" style={{ marginLeft: '6px', color: 'var(--text-muted)' }}>({form.codigoTicket})</span>}
+                  </div>
+                  <div>
+                    Forma de pago:{' '}
+                    <strong>
+                      {todasCuotasPlan.length > 0
+                        ? `Plan de ${todasCuotasPlan.length} cuotas (${todasCuotasPlan.filter((c) => c.estado === 'pagada' || Number(c.saldoPendiente) <= 0.005).length}/${todasCuotasPlan.length} pagas)`
+                        : 'Pago único del paquete (sin cuotas)'}
+                    </strong>
+                  </div>
+                </div>
+              )}
               <div className="jf-cobro-saldos">
                 <div>
-                  <span>Venta</span>
-                  <strong className="mono">{formatearMonto(resumenCliente.total, resumenCliente.moneda)}</strong>
+                  <span>Total viaje</span>
+                  <strong className="mono">{formatearMonto(baseTotal, 'USD')}</strong>
                 </div>
                 <div>
-                  <span>Cobrado</span>
-                  <strong className="mono" style={{ color: 'var(--success)' }}>{formatearMonto(resumenCliente.pagado, resumenCliente.moneda)}</strong>
+                  <span>Ya pagado</span>
+                  <strong className="mono" style={{ color: 'var(--success)' }}>{formatearMonto(basePagado, 'USD')}</strong>
                 </div>
                 <div>
-                  <span>Saldo</span>
-                  <strong className="mono" style={{ color: resumenCliente.saldo > 0 ? 'var(--danger)' : 'var(--success)' }}>
-                    {formatearMonto(resumenCliente.saldo, resumenCliente.moneda)}
+                  <span>Le falta</span>
+                  <strong className="mono" style={{ color: baseSaldo > 0 ? 'var(--danger)' : 'var(--success)' }}>
+                    {formatearMonto(baseSaldo, 'USD')}
                   </strong>
                 </div>
               </div>
               <div className="jf-cobro-barra" title={`${progreso.toFixed(0)}% cobrado`}>
                 <div className="jf-cobro-barra-fill" style={{ width: `${progreso}%` }} />
               </div>
-              <div className="jf-cobro-label" style={{ marginTop: 6 }}>{progreso.toFixed(0)}% de la venta cobrada</div>
+              <div className="jf-cobro-label" style={{ marginTop: 6 }}>{progreso.toFixed(0)}% del paquete cobrado</div>
             </div>
+
+            {/* Referencia explícita al pago / cuota actual */}
+            {form.cotizacionId && (
+              <div
+                className="panel-inset"
+                style={{
+                  borderColor: cuotaReferencia ? 'rgba(13, 148, 136, 0.35)' : undefined,
+                  background: cuotaReferencia ? 'rgba(13, 148, 136, 0.05)' : undefined
+                }}
+              >
+                <div className="jf-cobro-label">Referencia de este pago</div>
+                {cuotaReferencia ? (
+                  <div style={{ fontSize: '0.84rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <strong>{cuotaReferencia.concepto || `Cuota ${cuotaReferencia.numero}`}</strong>
+                      <span className="badge badge-info mono">
+                        Vto {formatFechaLarga(cuotaReferencia.fechaPactada || cuotaReferencia.fechaVencimiento)}
+                      </span>
+                    </div>
+                    <div style={{ marginTop: '4px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                      Saldo de la cuota: <strong className="mono">{formatearMonto(cuotaReferencia.saldoPendiente, 'USD')}</strong>
+                      {' → '}
+                      quedará{' '}
+                      <strong className="mono" style={{ color: Math.max(0, Number(cuotaReferencia.saldoPendiente) - (Number(form.monto) || 0)) <= 0.005 ? 'var(--success)' : 'var(--text-main)' }}>
+                        {formatearMonto(Math.max(0, Number(cuotaReferencia.saldoPendiente) - (Number(form.monto) || 0)), 'USD')}
+                      </strong>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                    {todasCuotasPlan.length > 0
+                      ? 'Abono general al saldo del viaje (sin cuota específica seleccionada).'
+                      : 'Pago al saldo total del paquete completo.'}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="panel-inset">
               <div className="jf-cobro-label">Proyección de este cobro</div>
               {analisis.impacto.length === 0 ? (
                 <p className="jf-cobro-vacio">
-                  Todavía no hay una imputación proyectada. Completá cliente, tipo y monto.
+                  Completá el cliente, paquete y monto para proyectar el impacto contable.
                 </p>
               ) : (
                 <>
@@ -508,17 +451,17 @@ export default function RegistrarCobroModal({
                       <div key={v.cotizacionId} className="jf-cobro-impacto">
                         <div className="jf-cobro-impacto-head">
                           <strong>{v.concepto}</strong>
-                          <span className="mono" style={{ color: 'var(--success)' }}>+{formatearMonto(v.delta, v.moneda)}</span>
+                          <span className="mono" style={{ color: 'var(--success)' }}>+{formatearMonto(v.delta, 'USD')}</span>
                         </div>
                         <div className="jf-cobro-impacto-detalle">
-                          {formatearMonto(v.saldo, v.moneda)} → <strong>{formatearMonto(v.saldoProyectado, v.moneda)}</strong> pendiente
+                          {formatearMonto(v.saldo, 'USD')} → <strong>{formatearMonto(v.saldoProyectado, 'USD')}</strong> pendiente
                         </div>
                       </div>
                     ))}
                   </div>
                   <div className="jf-cobro-total">
                     <span>Se imputará a saldos</span>
-                    <strong className="mono">{formatearMonto(analisis.totalImputado, resumenCliente.moneda)}</strong>
+                    <strong className="mono">{formatearMonto(analisis.totalImputado, 'USD')}</strong>
                   </div>
                 </>
               )}

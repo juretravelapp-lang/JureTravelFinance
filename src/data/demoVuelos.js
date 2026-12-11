@@ -82,8 +82,9 @@ export function buildDemoVuelosEmitidos(hoy = new Date()) {
       const fechaReserva = sumarDias(fechaEmision, -3);
       const fechaViajeInicio = sumarDias(fechaEmision, 45);
       const fechaViajeFin = sumarDias(fechaEmision, 52);
-      const { porPax, total } = precioVenta(dato.neto, dato.pax);
       const hotel = HOTELES[n];
+      const netoTotal = dato.neto + (hotel ? (Number(hotel.neto) || 0) + (Number(hotel.traslado) || 0) : 0);
+      const { porPax, total } = precioVenta(netoTotal, dato.pax);
       n += 1;
 
       cotizaciones.push({

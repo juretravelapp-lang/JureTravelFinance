@@ -35,6 +35,7 @@ import {
   dividirCuota
 } from '../../services/planCobroService';
 import { formatearMonto, formatFechaLarga, hoyISO } from '../../services/calendarioService';
+import { normalizarServicios, TIPO_AEREO } from '../../services/serviciosService';
 
 const ESTADO_BADGE = {
   pagada: 'badge-success',
@@ -77,6 +78,27 @@ export default function PlanCobrosView({
 
   // Estado para crear cabecera de plan + notas
   const [notasPlan, setNotasPlan] = useState('');
+  const [planGuardadoOk, setPlanGuardadoOk] = useState(false);
+
+  const guardarPlanExplicito = () => {
+    if (!plan) return;
+    const actualizados = planes.map((p) =>
+      p.id === plan.id
+        ? {
+            ...p,
+            totalVenta,
+            clienteId: venta?.clienteId || p.clienteId || '',
+            codigoTicket: venta?.codigoTicket || p.codigoTicket || ''
+          }
+        : p
+    );
+    persistir(actualizados);
+    setPlanGuardadoOk(true);
+    setTimeout(() => setPlanGuardadoOk(false), 3000);
+    window.dispatchEvent(new CustomEvent('jf:toast', {
+      detail: { message: 'Plan de cobro guardado y vinculado al calendario', type: 'success' }
+    }));
+  };
 
   // Estado para generador rápido de N cuotas
   const [generador, setGenerador] = useState({
@@ -125,6 +147,27 @@ export default function PlanCobrosView({
   );
 
   const validacion = useMemo(() => validarCobertura(cuotas, totalVenta), [cuotas, totalVenta]);
+
+  // Desglose financiero del paquete: Neto Aéreo (cierre) + Neto Otros TTOO + Ganancia
+  const estructuraFinanciera = useMemo(() => {
+    if (!venta) return { netoAereo: 0, netoOtros: 0, netoTotal: 0, ganancia: 0 };
+    const items = normalizarServicios(venta.servicios, { pax: venta.pax }).filter((it) => it.activo !== false);
+    let netoAereo = 0;
+    let netoOtros = 0;
+    items.forEach((it) => {
+      const ofertaCompra = (it.ofertas || []).find((o) => o.id === it.ofertaCompraId);
+      const costo = Number(ofertaCompra?.costo ?? it.montoTotalNeto) || 0;
+      if (it.tipo === TIPO_AEREO) netoAereo += costo;
+      else netoOtros += costo;
+    });
+    const netoTotal = netoAereo + netoOtros;
+    return {
+      netoAereo,
+      netoOtros,
+      netoTotal,
+      ganancia: Math.max(0, totalVenta - netoTotal)
+    };
+  }, [venta, totalVenta]);
 
   // Resumen de todos los planes creados (Cabeceras)
   const cabecerasFiltradas = useMemo(() => {
@@ -211,6 +254,48 @@ export default function PlanCobrosView({
     persistir(
       planes.map((p) =>
         p.id === plan.id ? { ...p, totalVenta, cuotas: generadas } : p
+      )
+    );
+  };
+
+  const generarConSenaAereo = () => {
+    if (!plan || estructuraFinanciera.netoAereo <= 0) return;
+    if (
+      plan.cuotas.length > 0 &&
+      !window.confirm('Esto reemplazará las cuotas actuales poniendo el Neto Aéreo como Cuota 1 (Cierre) y el resto en cuotas. ¿Continuar?')
+    ) {
+      return;
+    }
+    const sena = Math.min(totalVenta, Math.round(estructuraFinanciera.netoAereo * 100) / 100);
+    const saldoRestante = Math.max(0, Math.round((totalVenta - sena) * 100) / 100);
+    const fechaBase = generador.fechaInicio || hoyISO();
+    const freq = Number(generador.frecuenciaDias) || 30;
+    const cuota1 = crearCuota({
+      importe: sena,
+      fecha: fechaBase,
+      numero: 1,
+      concepto: 'Cuota 1 · Cierre (Neto Aéreo)'
+    });
+    let cuotasRestantes = [];
+    if (saldoRestante > 0.01) {
+      const cantResto = Math.max(1, (Number(generador.cantidad) || 2) - 1);
+      const [anio, mm, dd] = fechaBase.split('-').map(Number);
+      const d2 = new Date(anio, mm - 1, dd + freq);
+      const fecha2 = `${d2.getFullYear()}-${String(d2.getMonth() + 1).padStart(2, '0')}-${String(d2.getDate()).padStart(2, '0')}`;
+      cuotasRestantes = generarCuotasIguales({
+        totalVenta: saldoRestante,
+        cantidad: cantResto,
+        fechaInicio: fecha2,
+        frecuenciaDias: freq
+      }).map((c, idx) => ({
+        ...c,
+        numero: idx + 2,
+        concepto: `Cuota ${idx + 2} (TTOO / Saldo)`
+      }));
+    }
+    persistir(
+      planes.map((p) =>
+        p.id === plan.id ? { ...p, totalVenta, cuotas: [cuota1, ...cuotasRestantes] } : p
       )
     );
   };
@@ -502,22 +587,6 @@ export default function PlanCobrosView({
               />
             </div>
             <div>
-              <label className="form-label">Frecuencia</label>
-              <select
-                className="select-field"
-                value={generador.frecuenciaDias}
-                onChange={(e) => setGenerador({ ...generador, frecuenciaDias: e.target.value })}
-              >
-                <option value="7">Semanal (cada 7 días)</option>
-                <option value="15">Quincenal (cada 15 días)</option>
-                <option value="30">Mensual (cada 30 días)</option>
-              </select>
-            </div>
-            <button className="btn btn-secondary" onClick={aplicarGeneradorCuotas}>
-              <Wand2 size={14} />
-              <span>Generar cuotas</span>
-            </button>
-            <div>
               <label className="form-label">Nota del plan</label>
               <input
                 className="input-field"
@@ -526,7 +595,63 @@ export default function PlanCobrosView({
                 placeholder="Acuerdo con el cliente..."
               />
             </div>
+            <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', paddingTop: '4px' }}>
+              <button className="btn btn-secondary" onClick={aplicarGeneradorCuotas}>
+                <Wand2 size={14} />
+                <span>Generar cuotas iguales</span>
+              </button>
+              {estructuraFinanciera.netoAereo > 0 && totalVenta > estructuraFinanciera.netoAereo && (
+                <button
+                  className="btn btn-primary"
+                  style={{ whiteSpace: 'normal', textAlign: 'left', height: 'auto', padding: '8px 14px' }}
+                  onClick={generarConSenaAereo}
+                  title="Cuota 1 cubre el monto del aéreo y el resto se reparte en cuotas hasta cubrir el precio final de venta al cliente"
+                >
+                  <Plane size={14} style={{ flexShrink: 0 }} />
+                  <span>Cuota 1 = Aéreo ({formatearMonto(estructuraFinanciera.netoAereo, moneda)}) + cuotas hasta venta ({formatearMonto(totalVenta, moneda)})</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* Composición financiera: Neto Aéreo + Otros TTOO + Ganancia + Cobertura Cuota 1 */}
+          {estructuraFinanciera.netoTotal > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '14px',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border)',
+                marginBottom: '14px',
+                fontSize: '0.8rem'
+              }}
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px' }}>
+                <span>Neto Aéreo (Aero): <strong className="mono">{formatearMonto(estructuraFinanciera.netoAereo, moneda)}</strong></span>
+                <span>Otros TTOO (Hotel/Serv.): <strong className="mono">{formatearMonto(estructuraFinanciera.netoOtros, moneda)}</strong></span>
+                <span>Total Neto: <strong className="mono">{formatearMonto(estructuraFinanciera.netoTotal, moneda)}</strong></span>
+                <span>Ganancia agencia: <strong className="mono" style={{ color: 'var(--success)' }}>{formatearMonto(estructuraFinanciera.ganancia, moneda)}</strong></span>
+              </div>
+              {cuotas.length > 0 && estructuraFinanciera.netoAereo > 0 && (
+                <div>
+                  {Number(cuotas[0]?.importe || 0) + 0.01 >= estructuraFinanciera.netoAereo ? (
+                    <span className="badge badge-success">
+                      Cuota 1 ({formatearMonto(cuotas[0]?.importe, moneda)}) cubre el Neto Aéreo
+                    </span>
+                  ) : (
+                    <span className="badge badge-warning">
+                      Cuota 1 ({formatearMonto(cuotas[0]?.importe, moneda)}) menor al Neto Aéreo ({formatearMonto(estructuraFinanciera.netoAereo, moneda)})
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Formulario manual de carga de cuota (Detalle) */}
           <div
@@ -685,7 +810,80 @@ export default function PlanCobrosView({
                   </tr>
                 ))}
               </tbody>
+              {cuotas.length > 0 && (
+                <tfoot>
+                  <tr style={{ background: 'var(--bg-subtle)', fontWeight: 700 }}>
+                    <td colSpan={4}>
+                      Total caída de cuotas ({cuotas.filter((x) => x.estado !== 'dividida').length} cuota/s)
+                      <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '8px', fontSize: '0.8rem' }}>
+                        · Venta al cliente: <strong className="mono">{formatearMonto(totalVenta, moneda)}</strong>
+                      </span>
+                    </td>
+                    <td className="mono" style={{ textAlign: 'right', color: validacion.cubre ? 'var(--success)' : 'var(--warning)' }}>
+                      {formatearMonto(validacion.suma, moneda)}
+                    </td>
+                    <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>
+                      {formatearMonto(totalCobradoPlan, moneda)}
+                    </td>
+                    <td className="mono" style={{ textAlign: 'right', color: saldoTotalPlan > 0 ? 'var(--danger)' : 'var(--success)' }}>
+                      {formatearMonto(saldoTotalPlan, moneda)}
+                    </td>
+                    <td colSpan={2}>
+                      {validacion.cubre ? (
+                        <span className="badge badge-success">
+                          <CheckCircle2 size={12} /> Cubre 100% venta
+                        </span>
+                      ) : (
+                        <span className="badge badge-warning">
+                          Dif.: {formatearMonto(validacion.diff, moneda)}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
+          </div>
+
+          {/* Pie del constructor: resumen de cobertura + Guardar plan de cobro */}
+          <div
+            style={{
+              marginTop: '16px',
+              paddingTop: '14px',
+              borderTop: '1px solid var(--border)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px'
+            }}
+          >
+            <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+              Planificado en cuotas: <strong className="mono">{formatearMonto(validacion.suma, moneda)}</strong>
+              {' / '}
+              Precio de venta al cliente: <strong className="mono">{formatearMonto(totalVenta, moneda)}</strong>
+              {!validacion.cubre && (
+                <span style={{ marginLeft: '8px', color: 'var(--warning)', fontWeight: 600 }}>
+                  (Diferencia: {formatearMonto(validacion.diff, moneda)})
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              {planGuardadoOk && (
+                <span className="badge badge-success">
+                  <CheckCircle2 size={13} /> Plan guardado en el sistema
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={guardarPlanExplicito}
+                disabled={cuotas.length === 0}
+              >
+                <Save size={15} />
+                <span>Guardar plan de cobro</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

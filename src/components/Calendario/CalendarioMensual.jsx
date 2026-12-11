@@ -88,6 +88,26 @@ export default function CalendarioMensual({
           const esHoy = fechaISO === hoy;
           const seleccionado = fechaISO === diaSeleccionado;
           const diaNum = Number(fechaISO.slice(8, 10));
+          const nivelPrincipal = niveles.includes('vencido')
+            ? 'vencido'
+            : niveles.includes('hoy')
+              ? 'hoy'
+              : niveles.includes('proximo')
+                ? 'proximo'
+                : niveles.includes('pagado')
+                  ? 'pagado'
+                  : '';
+          const semaforoStyle = !evs.length
+            ? undefined
+            : nivelPrincipal === 'vencido'
+              ? { background: 'rgba(220, 38, 38, 0.08)', borderColor: 'rgba(220, 38, 38, 0.35)' }
+              : nivelPrincipal === 'hoy'
+                ? { background: 'rgba(245, 158, 11, 0.11)', borderColor: 'rgba(245, 158, 11, 0.42)' }
+                : nivelPrincipal === 'proximo'
+                  ? { background: 'rgba(14, 165, 233, 0.08)', borderColor: 'rgba(14, 165, 233, 0.32)' }
+                  : nivelPrincipal === 'pagado'
+                    ? { background: 'rgba(16, 185, 129, 0.08)', borderColor: 'rgba(16, 185, 129, 0.32)' }
+                    : undefined;
 
           return (
             <div
@@ -97,6 +117,7 @@ export default function CalendarioMensual({
               className={`cal-cell ${esHoy ? 'is-today' : ''} ${
                 seleccionado ? 'is-selected' : ''
               } ${evs.length ? 'has-events' : ''}`}
+              style={semaforoStyle}
               onClick={() => onSeleccionarDia(fechaISO)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {

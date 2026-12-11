@@ -28,7 +28,10 @@ export default function CuentaCorrienteClientesView({
   clientes = [],
   cotizaciones = [],
   pagosClientes = [],
-  planesCobro = []
+  planesCobro = [],
+  configMensual = [],
+  pagosTTOO = [],
+  pagosTTOOManuales = []
 }) {
   const [vista, setVista] = useState('general'); // 'general' | 'detalle'
   const [seleccionado, setSeleccionado] = useState('');
@@ -46,9 +49,17 @@ export default function CuentaCorrienteClientesView({
   const detalle = useMemo(
     () =>
       clienteActivo
-        ? ccCliente({ cliente: clienteActivo, cotizaciones, pagosClientes, planesCobro })
-        : { cliente: '', movimientos: [], totales: { totalVenta: 0, cobrado: 0, saldo: 0 }, vencidas: 0, cuotasPendientes: [] },
-    [clienteActivo, cotizaciones, pagosClientes, planesCobro]
+        ? ccCliente({
+            cliente: clienteActivo,
+            cotizaciones,
+            pagosClientes,
+            planesCobro,
+            configMensual,
+            pagosTTOO,
+            pagosTTOOManuales
+          })
+        : { cliente: '', movimientos: [], totales: { totalVenta: 0, cobrado: 0, saldo: 0, totalCostoTTOO: 0, gananciaTotal: 0 }, vencidas: 0, cuotasPendientes: [] },
+    [clienteActivo, cotizaciones, pagosClientes, planesCobro, configMensual, pagosTTOO, pagosTTOOManuales]
   );
 
   const clientesFiltrados = useMemo(() => {
@@ -481,6 +492,88 @@ export default function CuentaCorrienteClientesView({
               </tbody>
             </table>
           </div>
+
+          {detalle.movimientos.some((m) => m.serviciosProveedor?.length > 0) && (
+            <div style={{ marginBottom: '22px' }}>
+              <h4 style={{ fontSize: '0.92rem', marginBottom: '10px' }}>
+                Desagregado de costos a proveedores (TTOO) y vencimientos por servicio
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {detalle.movimientos
+                  .filter((m) => m.serviciosProveedor?.length > 0)
+                  .map((m) => (
+                    <div
+                      key={`ttoo-${m.ventaId}`}
+                      style={{
+                        border: '1px solid var(--border)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: '12px 14px',
+                        background: 'var(--bg-subtle)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                        <div>
+                          <span className="badge badge-neutral mono" style={{ marginRight: '6px' }}>{m.codigoTicket}</span>
+                          <strong>{m.destino}</strong>
+                          {m.fechaViajeInicio && (
+                            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginLeft: '8px' }}>
+                              Inicio viaje: {formatFechaLarga(m.fechaViajeInicio)}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', gap: '12px', fontSize: '0.8rem', flexWrap: 'wrap' }}>
+                          <span>Venta: <strong className="mono">{formatearMonto(m.totalVenta, m.moneda)}</strong></span>
+                          <span>Costo TTOO: <strong className="mono">{formatearMonto(m.totalCostoTTOO, m.moneda)}</strong></span>
+                          <span>Ganancia: <strong className="mono" style={{ color: 'var(--success)' }}>{formatearMonto(m.gananciaEstimada, m.moneda)}</strong></span>
+                        </div>
+                      </div>
+                      <div className="jf-table-wrap">
+                        <table className="jf-table">
+                          <thead>
+                            <tr>
+                              <th>Servicio</th>
+                              <th>Proveedor (TTOO)</th>
+                              <th>Vencimiento pago TTOO</th>
+                              <th style={{ textAlign: 'right' }}>Costo neto</th>
+                              <th style={{ textAlign: 'right' }}>Pagado TTOO</th>
+                              <th style={{ textAlign: 'right' }}>Falta pagar</th>
+                              <th>Estado TTOO</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {m.serviciosProveedor.map((sp) => (
+                              <tr key={sp.clave}>
+                                <td>
+                                  <strong>{sp.seccionLabel}</strong>
+                                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{sp.concepto}</div>
+                                </td>
+                                <td><strong>{sp.proveedor}</strong></td>
+                                <td>
+                                  <div>{sp.fechaVencimiento ? formatFechaLarga(sp.fechaVencimiento) : 'Sin fecha'}</div>
+                                  {sp.rangoBSPCorto && (
+                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{sp.rangoBSPCorto}</div>
+                                  )}
+                                </td>
+                                <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(sp.costoNeto, sp.moneda)}</td>
+                                <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>{formatearMonto(sp.pagadoTTOO, sp.moneda)}</td>
+                                <td className="mono" style={{ textAlign: 'right', fontWeight: 700, color: sp.saldoTTOO > 0 ? 'var(--danger)' : 'var(--success)' }}>
+                                  {formatearMonto(sp.saldoTTOO, sp.moneda)}
+                                </td>
+                                <td>
+                                  <span className={`badge ${sp.estadoTTOO === 'Pagado' ? 'badge-success' : sp.fechaVencimiento && sp.fechaVencimiento < hoy ? 'badge-danger' : 'badge-neutral'}`}>
+                                    {sp.estadoTTOO}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
 
           {detalle.cuotasPendientes.length > 0 && (
             <>

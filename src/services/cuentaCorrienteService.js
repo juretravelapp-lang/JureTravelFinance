@@ -28,13 +28,35 @@ function nuevoBucketHorizonte() {
 /* Cuenta Corriente de Clientes                                               */
 /* -------------------------------------------------------------------------- */
 
-export function ccCliente({ cliente, clienteId = '', cotizaciones = [], pagosClientes = [], planesCobro = [] }) {
+export function ccCliente({
+  cliente,
+  clienteId = '',
+  cotizaciones = [],
+  pagosClientes = [],
+  planesCobro = [],
+  configMensual = [],
+  pagosTTOO = [],
+  pagosTTOOManuales = []
+}) {
   const nombreBuscado = (cliente || '').trim().toLowerCase();
   const ventas = (cotizaciones || []).filter((q) => {
     if (clienteId && q?.clienteId) return q.clienteId === clienteId;
     return (q?.cliente || '').trim().toLowerCase() === nombreBuscado;
   });
   const hoy = hoyISO();
+
+  let agendaTTOO = [];
+  try {
+    agendaTTOO = construirAgendaPagos({ cotizaciones: ventas, configMensual, pagosTTOOManuales, pagosTTOO }) || [];
+  } catch {
+    agendaTTOO = [];
+  }
+  const ttooPorVenta = new Map();
+  agendaTTOO.forEach((o) => {
+    if (!o?.cotizacionId) return;
+    if (!ttooPorVenta.has(o.cotizacionId)) ttooPorVenta.set(o.cotizacionId, []);
+    ttooPorVenta.get(o.cotizacionId).push(o);
+  });
 
   const movimientos = ventas.map((q) => {
     const totalVenta = Number(q.precioVentaTotalManual || q.totalVenta || 0);
@@ -75,12 +97,31 @@ export function ccCliente({ cliente, clienteId = '', cotizaciones = [], pagosCli
       ];
     }
 
+    const serviciosProveedor = (ttooPorVenta.get(q.id) || []).map((o) => ({
+      clave: o.clave,
+      seccion: o.seccion || '',
+      seccionLabel: o.seccionLabel || o.seccion || 'Servicio',
+      concepto: o.concepto || o.seccionLabel || 'Servicio',
+      proveedor: o.proveedor || 'Sin proveedor',
+      fechaVencimiento: o.fechaVencimiento || '',
+      rangoBSPCorto: o.rangoBSPCorto || '',
+      origenVencimiento: o.origenVencimiento || '',
+      moneda: o.moneda || 'USD',
+      costoNeto: Number(o.montoTotal) || 0,
+      pagadoTTOO: Number(o.pagado) || 0,
+      saldoTTOO: Math.max(Number(o.saldo) || 0, 0),
+      estadoTTOO: o.estado || 'Pendiente'
+    }));
+    const totalCostoTTOO = serviciosProveedor.reduce((s, sp) => s + sp.costoNeto, 0);
+    const gananciaEstimada = totalVenta - totalCostoTTOO;
+
     return {
       ventaId: q.id,
       codigoTicket: q.codigoTicket || (q.id ? String(q.id).replace(/^COT-/, 'TK-') : ''),
       clienteId: q.clienteId || clienteId || '',
       destino: q.destino || 'Sin destino',
       fecha: q.fechaCotizacion || '',
+      fechaViajeInicio: q.fechaViajeInicio || '',
       fechaCobro: cuotasPendientes[0]?.fecha || q.fechaCobro || '',
       moneda: q.moneda || 'USD',
       totalVenta,
@@ -89,7 +130,10 @@ export function ccCliente({ cliente, clienteId = '', cotizaciones = [], pagosCli
       estado: q.estado || 'Borrador',
       tienePlan: Boolean(plan),
       cuotasPendientes,
-      cobros
+      cobros,
+      serviciosProveedor,
+      totalCostoTTOO,
+      gananciaEstimada
     };
   });
 
@@ -98,9 +142,11 @@ export function ccCliente({ cliente, clienteId = '', cotizaciones = [], pagosCli
       acc.totalVenta += m.totalVenta;
       acc.cobrado += m.cobrado;
       acc.saldo += m.saldo;
+      acc.totalCostoTTOO += m.totalCostoTTOO;
+      acc.gananciaTotal += m.gananciaEstimada;
       return acc;
     },
-    { totalVenta: 0, cobrado: 0, saldo: 0 }
+    { totalVenta: 0, cobrado: 0, saldo: 0, totalCostoTTOO: 0, gananciaTotal: 0 }
   );
 
   const todasCuotasPendientes = movimientos.flatMap((m) =>

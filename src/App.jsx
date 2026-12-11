@@ -152,8 +152,10 @@ export default function App() {
   };
   const debeCargarDemoV2 = (() => {
     try {
-      const yaCargado = localStorage.getItem('jure_demo_version') === 'v3';
+      const yaCargado = localStorage.getItem('jure_demo_version') === 'v4';
       if (yaCargado) return false;
+      const quotesRaw = localStorage.getItem(STORAGE_KEY_QUOTES) || '';
+      if (quotesRaw.includes('"COT-DEMO-')) return true;
       const planesRaw = localStorage.getItem(STORAGE_KEY_PLANES_COBRO);
       const planesParsed = planesRaw ? JSON.parse(planesRaw) : [];
       return !Array.isArray(planesParsed) || planesParsed.length === 0;
@@ -384,7 +386,7 @@ export default function App() {
     if (!debeCargarDemoV2) return;
     const demo = getDemoInicial();
     try {
-      localStorage.setItem('jure_demo_version', 'v3');
+      localStorage.setItem('jure_demo_version', 'v4');
       localStorage.setItem(STORAGE_KEY_QUOTES, JSON.stringify(demo.cotizaciones));
       guardarClientes(demo.clientes);
       guardarPlanes(demo.planesCobro);
@@ -558,7 +560,7 @@ export default function App() {
 
   const handleCargarDemoCasosUso = () => {
     const demo = construirCasosUsoDemo();
-    try { localStorage.setItem('jure_demo_version', 'v3'); } catch { /* noop */ }
+    try { localStorage.setItem('jure_demo_version', 'v4'); } catch { /* noop */ }
     guardarReprogramacionesPagos({});
     setClientes(demo.clientes);
     guardarClientes(demo.clientes);
@@ -870,6 +872,7 @@ export default function App() {
               pagosTTOO={pagosTTOO}
               pagosTTOOManuales={pagosTTOOManuales}
               pagosClientes={pagosClientes}
+              planesCobro={planesCobro}
               onRegistrarPago={handleRegistrarPago}
               onRegistrarPagosLote={handleRegistrarPagosLote}
               onEliminarPago={handleEliminarPago}
@@ -919,9 +922,11 @@ export default function App() {
           {activeTab === 'clientes' && (
             <ClientesView
               clientes={clientes}
-              setCotizaciones={setCotizaciones}
               onPersistClientes={setClientes}
               cotizaciones={cotizaciones}
+              pagosClientes={pagosClientes}
+              planesCobro={planesCobro}
+              onAbrirFicha={abrirFicha}
             />
           )}
 
@@ -931,6 +936,9 @@ export default function App() {
               cotizaciones={cotizaciones}
               pagosClientes={pagosClientes}
               planesCobro={planesCobro}
+              configMensual={configMensual}
+              pagosTTOO={pagosTTOO}
+              pagosTTOOManuales={pagosTTOOManuales}
             />
           )}
 

@@ -497,3 +497,93 @@ export function formatBimestreLabel(mes) {
   return a1 === a2 ? `${l1} – ${l2}` : `${formatMesLabel(m1)} – ${l2}`;
 }
 
+/**
+ * Resuelve automáticamente el período de liquidación de Aero y su fecha de vencimiento
+ * a partir de `fechaEmision` ('YYYY-MM-DD').
+ * Si `configMensual` no tiene el mes cargado, aplica la regla bimestral estándar de Aero
+ * (mes impar: 13/19/27/04; mes par como Diciembre: 14/21/30/07 mes siguiente).
+ */
+export function resolverVencimientoAero(configMensual, fechaEmision) {
+  if (!fechaEmision || !esFechaISOValida(fechaEmision)) {
+    return { fechaPago: '', rangoLabel: '', rangoCorto: '', origen: 'sin-fecha' };
+  }
+
+  const bloqueCfg = getBloqueBSP(configMensual, 'aero', fechaEmision);
+  if (bloqueCfg?.fechaPago) {
+    return {
+      fechaPago: bloqueCfg.fechaPago,
+      rangoLabel: bloqueCfg.rangoLabel,
+      rangoCorto: bloqueCfg.rangoCorto,
+      origen: 'config-mensual'
+    };
+  }
+
+  const mes = getMesFromFecha(fechaEmision);
+  const dia = getDiaFromFecha(fechaEmision);
+  const [, mm] = mes.split('-').map(Number);
+  const ultimo = diasDelMes(mes);
+  const sigMes = shiftMes(mes, 1);
+  const esImpar = mm % 2 === 1;
+
+  const bloques = esImpar
+    ? [
+        { desde: 1, hasta: 7, fechaPago: fechaDeMes(mes, 13) },
+        { desde: 8, hasta: 15, fechaPago: fechaDeMes(mes, 19) },
+        { desde: 16, hasta: 22, fechaPago: fechaDeMes(mes, Math.min(27, ultimo)) },
+        { desde: 23, hasta: ultimo, fechaPago: fechaDeMes(sigMes, 4) }
+      ]
+    : [
+        { desde: 1, hasta: 7, fechaPago: fechaDeMes(mes, 14) },
+        { desde: 8, hasta: 15, fechaPago: fechaDeMes(mes, 21) },
+        { desde: 16, hasta: 22, fechaPago: fechaDeMes(mes, Math.min(30, ultimo)) },
+        { desde: 23, hasta: ultimo, fechaPago: fechaDeMes(sigMes, 7) }
+      ];
+
+  const match = bloques.find((b) => dia >= b.desde && dia <= b.hasta) || null;
+  if (!match) {
+    return { fechaPago: '', rangoLabel: '', rangoCorto: '', origen: 'sin-bloque' };
+  }
+  const dd = (n) => String(n).padStart(2, '0');
+  return {
+    fechaPago: match.fechaPago,
+    rangoLabel: `Emisiones del ${dd(match.desde)} al ${dd(match.hasta)} de ${formatMesLabel(mes)}`,
+    rangoCorto: `${dd(match.desde)}-${dd(match.hasta)}`,
+    origen: 'regla-aero'
+  };
+}
+
+/**
+ * Calcula la fecha de compromiso de pago para proveedores no aéreos (ej. Azabache).
+ * Por defecto aplica 7 días antes del inicio del viaje, salvo que se indique fecha individual.
+ */
+export function resolverVencimientoProveedor({
+  fechaViajeInicio = '',
+  diasAntesViaje = 7,
+  fechaManual = '',
+  usarRegla = true
+} = {}) {
+  if (!usarRegla && fechaManual && esFechaISOValida(fechaManual)) {
+    return {
+      fechaPago: fechaManual,
+      reglaLabel: 'Compromiso individual del servicio',
+      origen: 'manual'
+    };
+  }
+  if (fechaViajeInicio && esFechaISOValida(fechaViajeInicio)) {
+    const dias = Math.max(0, Number(diasAntesViaje ?? 7));
+    return {
+      fechaPago: sumarDiasISO(fechaViajeInicio, -dias),
+      reglaLabel: `Hasta ${dias} días antes del inicio del viaje`,
+      origen: 'regla-proveedor'
+    };
+  }
+  if (fechaManual && esFechaISOValida(fechaManual)) {
+    return {
+      fechaPago: fechaManual,
+      reglaLabel: 'Compromiso individual del servicio',
+      origen: 'manual'
+    };
+  }
+  return { fechaPago: '', reglaLabel: 'Definir fecha de inicio de viaje o compromiso', origen: 'sin-fecha' };
+}
+

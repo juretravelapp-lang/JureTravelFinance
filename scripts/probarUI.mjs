@@ -179,8 +179,8 @@ check('renderiza el administrador de configuración BSP', () => {
       cotizaciones: [cotizacion]
     })
   );
-  if (!html.includes('Generar el mes con una regla')) {
-    throw new Error('No se renderizó el generador de reglas');
+  if (!html.includes('Bloques de emisión')) {
+    throw new Error('No se renderizó el editor de bloques Aero');
   }
   if (!html.includes('Cobertura de')) {
     throw new Error('No se renderizó la cobertura del mes');

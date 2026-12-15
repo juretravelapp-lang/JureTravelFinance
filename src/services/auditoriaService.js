@@ -1,5 +1,7 @@
 // auditoriaService.js - Registro de operaciones relevantes (append-only)
 import { STORAGE_KEY_AUDITORIA } from '../config/storage';
+import { isSupabaseConfigured } from '../lib/supabaseClient';
+import { registrarAuditoriaDB } from './sistemaSupabaseService';
 
 export function cargarAuditoria() {
   try {
@@ -36,5 +38,10 @@ export function registrarAuditoria(lista, { tabla, registroId, accion, usuario, 
   };
   const siguiente = [entrada, ...(lista || [])].slice(0, 2000);
   guardarAuditoria(siguiente);
+  if (isSupabaseConfigured) {
+    registrarAuditoriaDB(entrada).catch((err) => {
+      console.warn('Error registrando auditoría en Supabase:', err?.message || err);
+    });
+  }
   return siguiente;
 }

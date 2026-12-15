@@ -338,7 +338,8 @@ export function imputarPagosPorViaje(cobros = [], pagosClientes = []) {
 export function construirPagosDesdeBorrador(borrador = {}) {
   const {
     cliente, clienteId = '', tipo, cotizacionId, codigoTicket = '',
-    cuotaId = '', cuotaConcepto = '', monto, moneda, equivalente,
+    cuotaId = '', cuotaConcepto = '', cuotasSeleccionadas = [],
+    monto, moneda, equivalente,
     fecha, medio, numeroOperacion, nota, enCaja, lineasServicio = []
   } = borrador;
   const grupoPagoId = nuevoId('GRUPO');
@@ -385,6 +386,42 @@ export function construirPagosDesdeBorrador(borrador = {}) {
   }
 
   const esPaquete = tipo === 'paquete';
+  const selValidas = esPaquete && cotizacionId && Array.isArray(cuotasSeleccionadas)
+    ? cuotasSeleccionadas.filter((cs) => cs?.cuotaId && (Number(cs.monto) || 0) > 0)
+    : [];
+  const esMultiCuota = selValidas.length > 1;
+  const cuotaUnicaId = esMultiCuota ? '' : (selValidas[0]?.cuotaId || cuotaId || '');
+  const cuotaUnicaConcepto = esMultiCuota
+    ? selValidas.map((cs) => cs.concepto || 'Cuota').join(' + ')
+    : (selValidas[0]?.concepto || cuotaConcepto || '');
+
+  const aplicacionesPaquete = !esPaquete || !cotizacionId
+    ? []
+    : selValidas.length > 0
+      ? selValidas.map((cs) => ({
+          cotizacionId,
+          ventaId: cotizacionId,
+          codigoTicket: codigoTicket || '',
+          cuotaId: cs.cuotaId,
+          itemId: '',
+          concepto: cs.concepto ? `Pago ${cs.concepto}` : 'Pago de cuota',
+          monto: Math.round((Number(cs.monto) || 0) * 100) / 100,
+          moneda: moneda || 'USD',
+          equivalente: selValidas.length === 1 ? (Number(equivalente) || 0) : 0,
+          descripcion: datosComunes.nota
+        }))
+      : [{
+          cotizacionId,
+          codigoTicket: codigoTicket || '',
+          cuotaId: cuotaId || '',
+          itemId: '',
+          concepto: cuotaConcepto ? `Pago ${cuotaConcepto}` : 'Pago de paquete',
+          monto: Number(monto) || 0,
+          moneda: moneda || 'USD',
+          equivalente: Number(equivalente) || 0,
+          descripcion: datosComunes.nota
+        }];
+
   return [{
     ...datosComunes,
     id: nuevoId('COBRO'),
@@ -393,23 +430,13 @@ export function construirPagosDesdeBorrador(borrador = {}) {
     cotizacionId: esPaquete ? (cotizacionId || '') : '',
     ventaId: esPaquete ? (cotizacionId || '') : '',
     codigoTicket: esPaquete ? (codigoTicket || '') : '',
-    cuotaId: esPaquete ? (cuotaId || '') : '',
-    cuotaConcepto: esPaquete ? (cuotaConcepto || '') : '',
+    cuotaId: esPaquete ? cuotaUnicaId : '',
+    cuotaConcepto: esPaquete ? cuotaUnicaConcepto : '',
     monto: Number(monto) || 0,
     moneda: moneda || 'USD',
     equivalente: Number(equivalente) || 0,
     tipo: tipo || 'general',
-    aplicaciones: esPaquete && cotizacionId ? [{
-      cotizacionId,
-      codigoTicket: codigoTicket || '',
-      cuotaId: cuotaId || '',
-      itemId: '',
-      concepto: cuotaConcepto ? `Pago ${cuotaConcepto}` : 'Pago de paquete',
-      monto: Number(monto) || 0,
-      moneda: moneda || 'USD',
-      equivalente: Number(equivalente) || 0,
-      descripcion: datosComunes.nota
-    }] : []
+    aplicaciones: aplicacionesPaquete
   }];
 }
 

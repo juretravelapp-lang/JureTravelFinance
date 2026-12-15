@@ -50,7 +50,9 @@ export default function PlanCobrosView({
   cotizaciones = [],
   pagosClientes = [],
   planesCobro,
-  onGuardarPlanes
+  onGuardarPlanes,
+  initialVentaId = '',
+  onActualizarPrecioVenta
 }) {
   const [planesLocal, setPlanesLocal] = useState(() => cargarPlanes());
   const planes = Array.isArray(planesCobro) ? planesCobro : planesLocal;
@@ -73,20 +75,23 @@ export default function PlanCobrosView({
   const [clienteFiltro, setClienteFiltro] = useState('todos');
   const [busquedaCabecera, setBusquedaCabecera] = useState('');
   const [ventaSel, setVentaSel] = useState(() =>
-    cotizaciones && cotizaciones.length ? cotizaciones[0].id : ''
+    initialVentaId || (cotizaciones && cotizaciones.length ? cotizaciones[0].id : '')
   );
+  const [precioVentaDraft, setPrecioVentaDraft] = useState('');
 
   // Estado para crear cabecera de plan + notas
   const [notasPlan, setNotasPlan] = useState('');
   const [planGuardadoOk, setPlanGuardadoOk] = useState(false);
 
   const guardarPlanExplicito = () => {
-    if (!plan) return;
+    if (!plan || !validacion.cubre || totalVenta <= 0 || cuotas.length === 0) return;
     const actualizados = planes.map((p) =>
       p.id === plan.id
         ? {
             ...p,
             totalVenta,
+            estado: 'confirmado',
+            confirmadoAt: new Date().toISOString(),
             clienteId: venta?.clienteId || p.clienteId || '',
             codigoTicket: venta?.codigoTicket || p.codigoTicket || ''
           }
@@ -96,7 +101,7 @@ export default function PlanCobrosView({
     setPlanGuardadoOk(true);
     setTimeout(() => setPlanGuardadoOk(false), 3000);
     window.dispatchEvent(new CustomEvent('jf:toast', {
-      detail: { message: 'Plan de cobro guardado y vinculado al calendario', type: 'success' }
+      detail: { message: 'Plan de cobro confirmado y vinculado al calendario de cobros', type: 'success' }
     }));
   };
 
@@ -110,12 +115,13 @@ export default function PlanCobrosView({
   // Estado para carga manual de una cuota (Detalle)
   const [nuevaCuota, setNuevaCuota] = useState({
     concepto: '',
+    observacion: '',
     importe: '',
     fecha: hoyISO()
   });
 
   // Modales CRUD sobre cuotas individuales
-  const [editandoCuota, setEditandoCuota] = useState(null); // { id, concepto, importe, fechaPactada }
+  const [editandoCuota, setEditandoCuota] = useState(null); // { id, concepto, observacion, importe, fechaPactada }
   const [reprog, setReprog] = useState(null); // { cuotaId, fecha, motivo }
   const [split, setSplit] = useState(null); // { cuotaId, partes:[{importe,fecha}] }
 
@@ -309,12 +315,13 @@ export default function PlanCobrosView({
       importe: imp,
       fecha: nuevaCuota.fecha || hoyISO(),
       numero,
-      concepto: nuevaCuota.concepto.trim() || `Cuota ${numero}`
+      concepto: nuevaCuota.concepto.trim() || `Cuota ${numero}`,
+      observacion: (nuevaCuota.observacion || '').trim()
     });
     persistir(
       planes.map((p) => (p.id === plan.id ? { ...p, cuotas: [...p.cuotas, cuota] } : p))
     );
-    setNuevaCuota({ concepto: '', importe: '', fecha: nuevaCuota.fecha });
+    setNuevaCuota({ concepto: '', observacion: '', importe: '', fecha: nuevaCuota.fecha });
   };
 
   const agregarCuotaPorRestante = () => {
@@ -342,6 +349,7 @@ export default function PlanCobrosView({
         ? {
             ...c,
             concepto: editandoCuota.concepto,
+            observacion: editandoCuota.observacion || '',
             importe: imp,
             fechaPactada: editandoCuota.fechaPactada,
             fechaVencimiento: editandoCuota.fechaPactada
@@ -526,32 +534,104 @@ export default function PlanCobrosView({
             </div>
           </div>
 
+          {/* Definición independiente: Costo Neto vs Precio de Venta al Cliente */}
+          <div
+            className="panel-inset"
+            style={{
+              marginBottom: '16px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+              gap: '12px',
+              alignItems: 'end'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Costo Neto del Viaje (Proveedores)
+              </div>
+              <div className="mono" style={{ fontSize: '1.15rem', fontWeight: 800, marginTop: '4px' }}>
+                {formatearMonto(estructuraFinanciera.netoTotal, moneda)}
+              </div>
+            </div>
+            <div>
+              <label className="form-label">Precio de venta acordado al cliente ({moneda})</label>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  className="input-field mono"
+                  placeholder={totalVenta > 0 ? String(totalVenta) : 'Ej: 2750'}
+                  value={precioVentaDraft !== '' ? precioVentaDraft : (totalVenta > 0 ? String(totalVenta) : '')}
+                  onChange={(e) => setPrecioVentaDraft(e.target.value)}
+                />
+                {onActualizarPrecioVenta && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const val = Number(precioVentaDraft !== '' ? precioVentaDraft : totalVenta);
+                      if (val > 0) {
+                        onActualizarPrecioVenta(venta.id, val);
+                        persistir(planes.map((p) => (p.id === plan.id ? { ...p, totalVenta: val } : p)));
+                        setPrecioVentaDraft('');
+                      }
+                    }}
+                  >
+                    Aplicar
+                  </button>
+                )}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Margen Bruto (Venta − Costo Neto)
+              </div>
+              <div
+                className="mono"
+                style={{
+                  fontSize: '1.15rem',
+                  fontWeight: 800,
+                  marginTop: '4px',
+                  color: totalVenta - estructuraFinanciera.netoTotal >= 0 ? 'var(--success)' : 'var(--danger)'
+                }}
+              >
+                {formatearMonto(totalVenta - estructuraFinanciera.netoTotal, moneda)}
+              </div>
+            </div>
+          </div>
+
           {/* Métricas resumen */}
           <div className="metrics-strip" style={{ marginBottom: '18px' }}>
             <div className="metric-card">
-              <div className="metric-label">Precio Final del Viaje</div>
+              <div className="metric-label">Precio Total de Venta</div>
               <div className="metric-value">{formatearMonto(totalVenta, moneda)}</div>
+              <div className="metric-sub">{cuotas.filter((c) => c.estado !== 'dividida').length} cuota(s)</div>
             </div>
             <div className="metric-card">
-              <div className="metric-label">Total Planificado en Cuotas</div>
+              <div className="metric-label">Total Distribuido en Cuotas</div>
               <div className="metric-value">{formatearMonto(validacion.suma, moneda)}</div>
               <div className="metric-sub">
-                {validacion.cubre
+                {validacion.cubre && totalVenta > 0
                   ? 'Cuadra exacto con la venta'
-                  : `Falta asignar ${formatearMonto(Math.max(0, totalVenta - validacion.suma), moneda)}`}
+                  : `Pendiente de distribuir: ${formatearMonto(Math.max(0, totalVenta - validacion.suma), moneda)}`}
               </div>
             </div>
             <div className="metric-card">
-              <div className="metric-label">Cobrado a la fecha</div>
-              <div className="metric-value" style={{ color: 'var(--success)' }}>
-                {formatearMonto(totalCobradoPlan, moneda)}
+              <div className="metric-label">Saldo Pendiente de Distribuir</div>
+              <div className="metric-value" style={{ color: validacion.cubre ? 'var(--success)' : 'var(--warning)' }}>
+                {formatearMonto(Math.round((totalVenta - validacion.suma) * 100) / 100, moneda)}
+              </div>
+              <div className="metric-sub">
+                Estado: {validacion.cubre && totalVenta > 0 ? 'Válido para confirmar' : 'Incompleto'}
               </div>
             </div>
             <div className="metric-card">
-              <div className="metric-label">Saldo por cobrar</div>
+              <div className="metric-label">Saldo Compromisos</div>
               <div className="metric-value" style={{ color: saldoTotalPlan > 0 ? 'var(--warning)' : 'var(--success)' }}>
                 {formatearMonto(saldoTotalPlan, moneda)}
               </div>
+              <div className="metric-sub">Cobrado: {formatearMonto(totalCobradoPlan, moneda)}</div>
             </div>
           </div>
 
@@ -673,6 +753,15 @@ export default function PlanCobrosView({
               />
             </div>
             <div>
+              <label className="form-label">Observación</label>
+              <input
+                className="input-field"
+                value={nuevaCuota.observacion}
+                onChange={(e) => setNuevaCuota({ ...nuevaCuota, observacion: e.target.value })}
+                placeholder="Comentario opcional..."
+              />
+            </div>
+            <div>
               <label className="form-label">Importe ({moneda})</label>
               <input
                 type="number"
@@ -739,8 +828,8 @@ export default function PlanCobrosView({
                     </td>
                     <td>
                       <strong>{c.concepto || `Cuota ${i + 1}`}</strong>
-                      {c.motivo && (
-                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{c.motivo}</div>
+                      {(c.observacion || c.motivo) && (
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{c.observacion || c.motivo}</div>
                       )}
                     </td>
                     <td>{formatFechaLarga(c.fechaPactada)}</td>
@@ -777,6 +866,7 @@ export default function PlanCobrosView({
                             setEditandoCuota({
                               id: c.id,
                               concepto: c.concepto || `Cuota ${i + 1}`,
+                              observacion: c.observacion || c.motivo || '',
                               importe: String(c.importe),
                               fechaPactada: c.fechaPactada
                             })
@@ -878,10 +968,15 @@ export default function PlanCobrosView({
                 type="button"
                 className="btn btn-primary"
                 onClick={guardarPlanExplicito}
-                disabled={cuotas.length === 0}
+                disabled={!validacion.cubre || totalVenta <= 0 || cuotas.length === 0}
+                title={
+                  !validacion.cubre
+                    ? 'La suma de las cuotas debe coincidir exactamente con el precio total de venta'
+                    : 'Confirmar y guardar plan de cobro'
+                }
               >
                 <Save size={15} />
-                <span>Guardar plan de cobro</span>
+                <span>Confirmar y guardar plan de cobro</span>
               </button>
             </div>
           </div>
@@ -1014,6 +1109,14 @@ export default function PlanCobrosView({
                   className="input-field"
                   value={editandoCuota.concepto}
                   onChange={(e) => setEditandoCuota({ ...editandoCuota, concepto: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="form-label">Observación</label>
+                <input
+                  className="input-field"
+                  value={editandoCuota.observacion || ''}
+                  onChange={(e) => setEditandoCuota({ ...editandoCuota, observacion: e.target.value })}
                 />
               </div>
               <div>

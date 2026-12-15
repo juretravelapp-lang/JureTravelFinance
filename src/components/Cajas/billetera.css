@@ -1,0 +1,536 @@
+/* ==========================================================================
+   Billetera Virtual / Homebanking — Tesorería JureFinance
+   ========================================================================== */
+
+.bil-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding-bottom: 2rem;
+}
+
+.bil-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  padding-bottom: 0.95rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.bil-eyebrow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--primary);
+  margin-bottom: 0.2rem;
+}
+
+.bil-title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--jure-navy);
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  line-height: 1.15;
+}
+
+/* 3 Wallet Account Cards */
+.bil-accounts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.bil-card {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  padding: 1.25rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+  transition: all 0.16s ease;
+  box-shadow: 0 2px 6px rgba(10, 34, 64, 0.04);
+}
+
+.bil-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.bil-card--navy {
+  background: linear-gradient(135deg, #0a2240 0%, #163b66 100%);
+  border-color: #0a2240;
+  color: #ffffff;
+}
+
+.bil-card--active {
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.18), 0 8px 20px rgba(10, 34, 64, 0.08);
+  border-color: var(--primary);
+}
+
+.bil-card--navy.bil-card--active {
+  box-shadow: 0 0 0 3px rgba(240, 124, 34, 0.35), 0 10px 24px rgba(10, 34, 64, 0.22);
+  border-color: var(--jure-orange);
+}
+
+.bil-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.bil-card-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.bil-card--navy .bil-card-label {
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.bil-card-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bil-card--navy .bil-card-icon {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--jure-orange);
+}
+
+.bil-card--cobros .bil-card-icon {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.bil-card--pagos .bil-card-icon {
+  background: #fff7ed;
+  color: #ea580c;
+}
+
+.bil-card-balance {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.7rem;
+  font-weight: 800;
+  color: var(--jure-navy);
+  line-height: 1.1;
+  margin-top: 0.35rem;
+}
+
+.bil-card--navy .bil-card-balance {
+  color: #ffffff;
+}
+
+.bil-card-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 0.3rem;
+}
+
+.bil-card--navy .bil-card-sub {
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.bil-card-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.bil-card--navy .bil-card-foot {
+  border-top-color: rgba(255, 255, 255, 0.14);
+}
+
+.bil-card-btn {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--jure-navy);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.42rem 0.85rem;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  transition: all 0.15s ease;
+}
+
+.bil-card-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: #eff6ff;
+}
+
+.bil-card-btn--active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.bil-card-btn--active:hover {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.bil-card--navy .bil-card-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.bil-card--navy .bil-card-btn:hover,
+.bil-card--navy .bil-card-btn--active {
+  background: var(--jure-orange);
+  border-color: var(--jure-orange);
+  color: #ffffff;
+}
+
+/* Homebanking Movements Feed Surface */
+.bil-feed {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(10, 34, 64, 0.04);
+}
+
+.bil-feed-header {
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  background: linear-gradient(180deg, #fafcff 0%, #ffffff 100%);
+}
+
+.bil-feed-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--jure-navy);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bil-filters {
+  padding: 0.85rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.bil-pill-group {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  flex-wrap: wrap;
+}
+
+.bil-pill {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0.34rem 0.68rem;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.bil-pill:hover {
+  color: var(--jure-navy);
+}
+
+.bil-pill--active {
+  background: var(--jure-navy);
+  color: #ffffff;
+}
+
+.bil-search {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.bil-search svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.bil-search input {
+  width: 100%;
+  padding-left: 32px;
+}
+
+/* Chronological Movement Rows */
+.bil-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.bil-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.9rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.12s ease;
+}
+
+.bil-row:last-child {
+  border-bottom: none;
+}
+
+.bil-row:hover {
+  background: rgba(241, 245, 251, 0.55);
+}
+
+.bil-row-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bil-row-icon--in {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.bil-row-icon--out {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.bil-row-icon--tx {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.bil-row-icon--warn {
+  background: #fff7ed;
+  color: #ea580c;
+}
+
+.bil-row-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--jure-navy);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.bil-row-meta {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 0.15rem;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.bil-row-right {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+}
+
+.bil-row-amount {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.96rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.bil-row-date {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.bil-empty {
+  padding: 2.5rem 1.25rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+@media (max-width: 980px) {
+  .bil-accounts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Cajas y Cuentas Financieras Cards */
+.bil-boxes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 1rem;
+}
+
+.bil-box-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 1px 3px rgba(10, 34, 64, 0.04);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.bil-box-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.bil-box-head {
+  padding: 1rem 1.15rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, #fafcff 0%, #ffffff 100%);
+}
+
+.bil-box-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem 0.9rem;
+  padding: 0.9rem 1.15rem;
+  font-size: 0.78rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.bil-box-foot {
+  padding: 0.9rem 1.15rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  background: var(--bg-surface-elevated);
+}
+
+@media (max-width: 600px) {
+  .bil-row {
+    grid-template-columns: 34px minmax(0, 1fr);
+  }
+  .bil-row-right {
+    grid-column: 2;
+    align-items: flex-start;
+    text-align: left;
+  }
+}
+
+/* Otros Ingresos y Gastos (Expense App Layout) */
+.bil-gastos-grid {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.bil-composer {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(10, 34, 64, 0.04);
+  position: sticky;
+  top: 1rem;
+}
+
+.bil-composer-head {
+  padding: 0.95rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(135deg, #0a2240 0%, #153963 100%);
+  color: #ffffff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.bil-composer-body {
+  padding: 1.1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.bil-cat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.85rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.bil-cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.32rem 0.65rem;
+  border-radius: 8px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+}
+
+@media (max-width: 1080px) {
+  .bil-gastos-grid {
+    grid-template-columns: 1fr;
+  }
+  .bil-composer {
+    position: static;
+  }
+}

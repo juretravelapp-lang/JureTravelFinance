@@ -12,12 +12,19 @@ import {
 
 const MEDIOS_PAGO = ['Transferencia', 'Efectivo', 'Tarjeta', 'Cheque', 'Otro'];
 
-export default function RegistrarPagoLiquidacionModal({ liquidacion, onClose, onRegistrarLote }) {
+export default function RegistrarPagoLiquidacionModal({ liquidacion, cajas = [], onClose, onRegistrarLote }) {
   const saldoTotal = Math.max(liquidacion.saldo, 0);
   const [monto, setMonto] = useState(String(saldoTotal.toFixed(2)));
   const [fecha, setFecha] = useState(hoyISO());
   const [medio, setMedio] = useState('Transferencia');
   const [nota, setNota] = useState('');
+  const [esAdelantoAgencia, setEsAdelantoAgencia] = useState(false);
+  const [cajaId] = useState(() => {
+    const mon = (liquidacion.moneda || 'USD').toUpperCase();
+    const activas = (cajas || []).filter((c) => c.activa !== false);
+    const match = activas.find((c) => c.moneda === mon);
+    return match?.id || activas[0]?.id || '';
+  });
 
   const montoNum = Math.min(Number(monto) || 0, saldoTotal);
   const puedeGuardar = montoNum > 0;
@@ -26,7 +33,7 @@ export default function RegistrarPagoLiquidacionModal({ liquidacion, onClose, on
 
   const guardar = () => {
     if (!puedeGuardar) return;
-    const registros = repartirPagoEnLiquidacion(liquidacion, montoNum, { fecha, medio, nota });
+    const registros = repartirPagoEnLiquidacion(liquidacion, montoNum, { fecha, medio, nota, cajaId, esAdelantoAgencia });
     if (registros.length && onRegistrarLote) onRegistrarLote(registros);
     onClose();
   };
@@ -164,6 +171,21 @@ export default function RegistrarPagoLiquidacionModal({ liquidacion, onClose, on
               />
             </div>
           </div>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '0.82rem', cursor: 'pointer', padding: '8px 10px', borderRadius: '8px', background: esAdelantoAgencia ? 'rgba(245, 158, 11, 0.1)' : 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+            <input
+              type="checkbox"
+              checked={esAdelantoAgencia}
+              onChange={(e) => setEsAdelantoAgencia(e.target.checked)}
+              style={{ marginTop: '2px' }}
+            />
+            <span>
+              <strong>Adelanto de fondos propios de la agencia</strong>
+              <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                Clasifica este pago real como capital adelantado antes de cobrar al cliente (genera un único egreso de caja).
+              </span>
+            </span>
+          </label>
 
           <div className="row-soft" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>

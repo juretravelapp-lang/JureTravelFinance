@@ -735,7 +735,7 @@ export function liquidacionesPorProveedorYFecha(pagos = [], configMensual = []) 
  * @returns {Array} registros de pago listos para guardar en el overlay pagosTTOO
  */
 export function repartirPagoEnLiquidacion(liquidacion, monto, datos = {}) {
-  const { fecha = hoyISO(), medio = 'Transferencia', nota = '' } = datos;
+  const { fecha = hoyISO(), medio = 'Transferencia', nota = '', cajaId = '', esAdelantoAgencia = false } = datos;
   let restante = Number(monto) || 0;
   if (restante <= 0 || !Array.isArray(liquidacion?.items) || liquidacion.items.length === 0) {
     return [];
@@ -769,7 +769,9 @@ export function repartirPagoEnLiquidacion(liquidacion, monto, datos = {}) {
       medio,
       nota,
       moneda: item.moneda || liquidacion.moneda || 'USD',
-      liquidacionClave: liquidacion.clave
+      liquidacionClave: liquidacion.clave,
+      cajaId: cajaId || '',
+      esAdelantoAgencia: Boolean(esAdelantoAgencia)
     });
 
     restante -= asignado;

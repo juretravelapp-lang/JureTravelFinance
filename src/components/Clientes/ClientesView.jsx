@@ -1,7 +1,6 @@
-// ClientesView.jsx - CRM completo de clientes: ficha, viajes, saldos, cuotas y envío por WhatsApp / Email.
+// ClientesView.jsx - Directorio y Ficha de Clientes (Master-Detail CRM).
 import React, { useState, useMemo } from 'react';
 import {
-  Users,
   Plus,
   Search,
   Edit2,
@@ -13,15 +12,41 @@ import {
   Copy,
   Check,
   Plane,
-  CalendarClock,
-  Eye,
-  MapPin,
-  FileText,
-  ExternalLink
+  ExternalLink,
+  AlertTriangle,
+  CreditCard,
+  FileText
 } from 'lucide-react';
-import { crearClienteVacio, normalizarCliente, guardarClientes } from '../../services/clientesService';
+import './clientes.css';
+import RegistrarCobroModal from '../Cobranzas/RegistrarCobroModal';
+import EstadoCuentaModal from './EstadoCuentaModal';
+import {
+  derivarCobrosDesdeCotizaciones,
+  imputarPagosPorViaje
+} from '../../services/cobroService';
+import {
+  crearClienteVacio,
+  normalizarCliente,
+  guardarClientes,
+  calcularEdad,
+  existeClienteConDni,
+  normalizarDni
+} from '../../services/clientesService';
+import {
+  crearClienteDB,
+  actualizarClienteDB,
+  eliminarClienteDB
+} from '../../services/clientesSupabaseService';
+import { isSupabaseConfigured } from '../../lib/supabaseClient';
 import { ccCliente } from '../../services/cuentaCorrienteService';
 import { formatearMonto, formatFechaLarga, hoyISO } from '../../services/calendarioService';
+
+function inicialesDe(nombre = '') {
+  const partes = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return 'CL';
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase();
+}
 
 function limpiarTelefonoWhatsApp(tel = '') {
   const digits = String(tel || '').replace(/[^\d]/g, '');
@@ -31,39 +56,40 @@ function limpiarTelefonoWhatsApp(tel = '') {
 }
 
 function armarMensajePlantilla(tipo, { cliente, resumen }) {
-  const nombre = cliente?.nombre || 'Cliente';
+  const nombre = cliente?.nombrePila || cliente?.nombre || 'Cliente';
   const proxCuota = resumen?.cuotasPendientes?.[0] || null;
   const viaje = resumen?.movimientos?.[0] || null;
   const saldoTotal = resumen?.totales?.saldo || 0;
+  const moneda = proxCuota?.moneda || viaje?.moneda || 'USD';
 
   switch (tipo) {
     case 'vencida': {
       const cuoTxt = proxCuota
-        ? `${proxCuota.concepto} de ${formatearMonto(proxCuota.saldo, proxCuota.moneda || 'USD')} (vencida el ${formatFechaLarga(proxCuota.fecha)})`
-        : `saldo pendiente de ${formatearMonto(saldoTotal, 'USD')}`;
+        ? `${proxCuota.concepto} de ${formatearMonto(proxCuota.saldo, moneda)} (vencida el ${formatFechaLarga(proxCuota.fecha)})`
+        : `saldo pendiente de ${formatearMonto(saldoTotal, moneda)}`;
       return {
         asunto: `Recordatorio de pago · ${viaje?.codigoTicket || 'Jure Travel'}`,
-        cuerpo: `Hola ${nombre}, ¿cómo estás? Te escribimos de Jure Travel para recordarte que tenés pendiente ${cuoTxt}${viaje ? ` por tu viaje a ${viaje.destino} (${viaje.codigoTicket})` : ''}. Avisanos cualquier consulta o envianos el comprobante por acá. ¡Muchas gracias!`
+        cuerpo: `Hola ${nombre}, ¿cómo estás? Te escribimos de Jure Travel para recordarte que tenés pendiente ${cuoTxt}${viaje ? ` por tu viaje a ${viaje.destino} (${viaje.codigoTicket})` : ''}. Avisanos cualquier consulta. ¡Muchas gracias!`
       };
     }
     case 'itinerario':
       return {
         asunto: `Detalle de tu viaje ${viaje?.destino || ''} · ${viaje?.codigoTicket || 'Jure Travel'}`,
-        cuerpo: `Hola ${nombre}, te compartimos el resumen de tu reserva${viaje ? ` a ${viaje.destino} (${viaje.codigoTicket})` : ''}. Total del paquete: ${formatearMonto(resumen?.totales?.totalVenta || 0, 'USD')} · Abonado a la fecha: ${formatearMonto(resumen?.totales?.cobrado || 0, 'USD')} · Saldo pendiente: ${formatearMonto(saldoTotal, 'USD')}. ¡Estamos a disposición para lo que necesites!`
+        cuerpo: `Hola ${nombre}, te compartimos el resumen de tu reserva${viaje ? ` a ${viaje.destino} (${viaje.codigoTicket})` : ''}. Total: ${formatearMonto(viaje?.totalVenta || resumen?.totales?.totalVenta || 0, moneda)} · Abonado: ${formatearMonto(viaje?.cobrado || resumen?.totales?.cobrado || 0, moneda)} · Saldo: ${formatearMonto(viaje?.saldo ?? saldoTotal, moneda)}.`
       };
     case 'libre':
       return {
-        asunto: `Contacto Jure Travel · ${nombre}`,
+        asunto: `Contacto Jure Travel · ${cliente?.nombre || nombre}`,
         cuerpo: `Hola ${nombre}, nos comunicamos desde Jure Travel. `
       };
     case 'proxima':
     default: {
       const cuoTxt = proxCuota
-        ? `${proxCuota.concepto} por ${formatearMonto(proxCuota.saldo, proxCuota.moneda || 'USD')} con vencimiento el ${formatFechaLarga(proxCuota.fecha)}`
-        : `saldo de ${formatearMonto(saldoTotal, 'USD')}`;
+        ? `${proxCuota.concepto} por ${formatearMonto(proxCuota.saldo, moneda)} con vencimiento el ${formatFechaLarga(proxCuota.fecha)}`
+        : `saldo de ${formatearMonto(saldoTotal, moneda)}`;
       return {
         asunto: `Próximo vencimiento de cuota · ${viaje?.codigoTicket || 'Jure Travel'}`,
-        cuerpo: `Hola ${nombre}, te recordamos desde Jure Travel que tu próximo pago es ${cuoTxt}${viaje ? ` correspondiente a ${viaje.destino} (${viaje.codigoTicket})` : ''}. ¡Cualquier consulta estamos a tu disposición!`
+        cuerpo: `Hola ${nombre}, te recordamos desde Jure Travel que tu próximo pago es ${cuoTxt}${viaje ? ` correspondiente a ${viaje.destino} (${viaje.codigoTicket})` : ''}.`
       };
     }
   }
@@ -75,18 +101,31 @@ export default function ClientesView({
   cotizaciones = [],
   pagosClientes = [],
   planesCobro = [],
-  onAbrirFicha
+  pagosTTOO = [],
+  cajas = [],
+  onRegistrarCobroCliente,
+  onAbrirFicha,
+  onIniciarViaje
 }) {
   const [lista, setLista] = useState(clientes || []);
   const [busqueda, setBusqueda] = useState('');
-  const [filtroEstado, setFiltroEstado] = useState('todos'); // 'todos' | 'activo' | 'conSaldo' | 'vencido' | 'inactivo'
+  const [filtroEstado, setFiltroEstado] = useState('todos'); // todos | activo | conSaldo | vencido
   const [editando, setEditando] = useState(null);
   const [nuevo, setNuevo] = useState(null);
+  const [errorForm, setErrorForm] = useState('');
+  const [clienteDuplicado, setClienteDuplicado] = useState(null);
   const [clienteDetalleId, setClienteDetalleId] = useState(null);
-  const [modalMensaje, setModalMensaje] = useState(null); // { cliente, resumen, canal, plantilla, asunto, cuerpo }
+  const [modalMensaje, setModalMensaje] = useState(null);
   const [copiado, setCopiado] = useState(false);
+  const [cobroModalTarget, setCobroModalTarget] = useState(null);
 
   const hoy = hoyISO();
+  const [estadoCuentaQuote, setEstadoCuentaQuote] = useState(null);
+
+  const cobrosImputadosTodos = useMemo(() => {
+    const base = derivarCobrosDesdeCotizaciones(cotizaciones);
+    return imputarPagosPorViaje(base, pagosClientes);
+  }, [cotizaciones, pagosClientes]);
 
   React.useEffect(() => {
     setLista(clientes || []);
@@ -98,7 +137,6 @@ export default function ClientesView({
     if (onPersistClientes) onPersistClientes(nuevaLista);
   };
 
-  // Enriquecer cada cliente con sus viajes, montos, saldo y cuotas
   const clientesEnriquecidos = useMemo(() => {
     return (lista || []).map((c) => {
       const resumen = ccCliente({
@@ -109,57 +147,51 @@ export default function ClientesView({
         planesCobro
       });
       const proximaCuota = resumen.cuotasPendientes[0] || null;
+      const saldosPorMoneda = {};
+      resumen.movimientos.forEach((m) => {
+        if (m.saldo > 0.005) {
+          const mon = (m.moneda || 'USD').toUpperCase();
+          saldosPorMoneda[mon] = (saldosPorMoneda[mon] || 0) + m.saldo;
+        }
+      });
       return {
         cliente: c,
         resumen,
         viajesCount: resumen.movimientos.length,
-        totalVenta: resumen.totales.totalVenta,
-        cobrado: resumen.totales.cobrado,
         saldo: resumen.totales.saldo,
+        saldosPorMoneda: Object.entries(saldosPorMoneda),
         vencidas: resumen.vencidas,
         proximaCuota
       };
     });
   }, [lista, cotizaciones, pagosClientes, planesCobro]);
 
-  const kpis = useMemo(() => {
+  const contadores = useMemo(() => {
     let activos = 0;
-    let conViajes = 0;
     let conSaldo = 0;
     let conVencidas = 0;
-    let totalVendido = 0;
-    let totalSaldo = 0;
     clientesEnriquecidos.forEach((item) => {
       if (item.cliente.estado === 'activo') activos += 1;
-      if (item.viajesCount > 0) conViajes += 1;
       if (item.saldo > 0.005) conSaldo += 1;
       if (item.vencidas > 0) conVencidas += 1;
-      totalVendido += item.totalVenta;
-      totalSaldo += item.saldo;
     });
-    return {
-      total: clientesEnriquecidos.length,
-      activos,
-      conViajes,
-      conSaldo,
-      conVencidas,
-      totalVendido,
-      totalSaldo
-    };
+    return { total: clientesEnriquecidos.length, activos, conSaldo, conVencidas };
   }, [clientesEnriquecidos]);
 
   const filtrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
+    const qDni = normalizarDni(busqueda);
     return clientesEnriquecidos.filter((item) => {
       const c = item.cliente;
       if (filtroEstado === 'activo' && c.estado !== 'activo') return false;
-      if (filtroEstado === 'inactivo' && c.estado !== 'inactivo') return false;
       if (filtroEstado === 'conSaldo' && item.saldo <= 0.005) return false;
       if (filtroEstado === 'vencido' && item.vencidas <= 0) return false;
       if (q) {
         const destinos = item.resumen.movimientos.map((m) => `${m.destino} ${m.codigoTicket}`).join(' ');
-        const texto = `${c.nombre} ${c.documento} ${c.email} ${c.telefono} ${c.domicilio} ${destinos}`.toLowerCase();
-        if (!texto.includes(q)) return false;
+        const nombreCompleto = `${c.nombrePila || ''} ${c.apellido || ''} ${c.nombre || ''}`.toLowerCase();
+        const dniMatch = qDni && normalizarDni(c.documento).includes(qDni);
+        const texto = `${nombreCompleto} ${c.documento} ${c.email} ${c.telefono} ${destinos}`.toLowerCase();
+        if (!dniMatch && !texto.includes(q)) return false;
       }
       return true;
     });
@@ -170,25 +202,71 @@ export default function ClientesView({
     [clientesEnriquecidos, clienteDetalleId]
   );
 
-  const guardarEdicion = () => {
-    if (!editando) return;
-    const norm = normalizarCliente(editando);
-    if (!norm.nombre) return;
-    const existe = lista.some((c) => c.id === norm.id);
-    const nuevaLista = existe ? lista.map((c) => (c.id === norm.id ? norm : c)) : [norm, ...lista];
-    persistir(nuevaLista);
+  const iniciarNuevo = (prefill = null) => {
+    const q = (typeof prefill === 'string' ? prefill : busqueda).trim();
+    const soloDigitos = /^\d+$/.test(normalizarDni(q)) && normalizarDni(q).length >= 5;
+    const partes = !soloDigitos && q ? q.split(/\s+/) : [];
+    setErrorForm('');
+    setClienteDuplicado(null);
+    setNuevo(
+      crearClienteVacio({
+        documento: soloDigitos ? normalizarDni(q) : '',
+        nombrePila: partes[0] || '',
+        apellido: partes.slice(1).join(' ')
+      })
+    );
     setEditando(null);
   };
 
-  const eliminar = (id) => {
-    if (!window.confirm('¿Eliminar este cliente del maestro?')) return;
+  const validarYGuardarCliente = async (draft, esEdicion) => {
+    setErrorForm('');
+    setClienteDuplicado(null);
+    const norm = normalizarCliente(draft);
+    if (!norm.nombrePila && !norm.nombre) {
+      setErrorForm('Ingresá el nombre del cliente.');
+      return;
+    }
+    if (norm.documento) {
+      const dup = existeClienteConDni(lista, norm.documento, esEdicion ? norm.id : null);
+      if (dup) {
+        setErrorForm(`Ya existe un cliente registrado con el DNI ${dup.documento}: ${dup.nombre}.`);
+        setClienteDuplicado(dup);
+        return;
+      }
+    }
+    const existe = lista.some((c) => c.id === norm.id);
+    let guardado = norm;
+    if (isSupabaseConfigured) {
+      try {
+        guardado = existe
+          ? await actualizarClienteDB(norm.id, norm)
+          : await crearClienteDB(norm);
+      } catch (err) {
+        setErrorForm(err?.message || 'No se pudo guardar el cliente en Supabase.');
+        return;
+      }
+    }
+    const nuevaLista = existe
+      ? lista.map((c) => (c.id === norm.id ? guardado : c))
+      : [guardado, ...lista];
+    persistir(nuevaLista);
+    setClienteDetalleId(guardado.id);
+    setEditando(null);
+    setNuevo(null);
+  };
+
+  const eliminar = async (id) => {
+    if (!window.confirm('¿Eliminar este cliente del directorio?')) return;
+    if (isSupabaseConfigured) {
+      try {
+        await eliminarClienteDB(id);
+      } catch (err) {
+        window.alert(err?.message || 'No se pudo eliminar el cliente en Supabase.');
+        return;
+      }
+    }
     persistir(lista.filter((c) => c.id !== id));
     if (clienteDetalleId === id) setClienteDetalleId(null);
-  };
-
-  const iniciarNuevo = () => {
-    setNuevo(crearClienteVacio());
-    setEditando(null);
   };
 
   const abrirComunicacion = (item, canal = 'whatsapp') => {
@@ -220,22 +298,20 @@ export default function ClientesView({
     if (!modalMensaje) return;
     const tel = limpiarTelefonoWhatsApp(modalMensaje.cliente.telefono);
     if (!tel) {
-      window.alert('Este cliente no tiene teléfono cargado. Editá su ficha para agregarlo.');
+      window.alert('Este cliente no tiene celular cargado.');
       return;
     }
-    const url = `https://wa.me/${tel}?text=${encodeURIComponent(modalMensaje.cuerpo)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(`https://wa.me/${tel}?text=${encodeURIComponent(modalMensaje.cuerpo)}`, '_blank', 'noopener,noreferrer');
   };
 
   const enviarPorEmail = () => {
     if (!modalMensaje) return;
     const mail = (modalMensaje.cliente.email || '').trim();
     if (!mail) {
-      window.alert('Este cliente no tiene correo cargado. Editá su ficha para agregarlo.');
+      window.alert('Este cliente no tiene correo electrónico cargado.');
       return;
     }
-    const url = `mailto:${encodeURIComponent(mail)}?subject=${encodeURIComponent(modalMensaje.asunto)}&body=${encodeURIComponent(modalMensaje.cuerpo)}`;
-    window.open(url, '_self');
+    window.open(`mailto:${encodeURIComponent(mail)}?subject=${encodeURIComponent(modalMensaje.asunto)}&body=${encodeURIComponent(modalMensaje.cuerpo)}`, '_self');
   };
 
   const copiarMensaje = async () => {
@@ -249,345 +325,558 @@ export default function ClientesView({
     }
   };
 
+  // Detección instantánea de DNI duplicado mientras el usuario escribe en el modal
+  const formActivo = editando || nuevo;
+  const dupEnVivo = useMemo(() => {
+    if (!formActivo?.documento) return null;
+    return existeClienteConDni(lista, formActivo.documento, editando ? formActivo.id : null);
+  }, [lista, formActivo?.documento, formActivo?.id, editando]);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Encabezado */}
-      <div className="view-header" style={{ marginBottom: 0 }}>
-        <div className="section-heading">
-          <Users size={16} />
-          <span>Clientes & Comunicación</span>
+    <div className="cli-shell">
+      {/* Cabecera minimalista */}
+      <div className="cli-topbar">
+        <div className="cli-title-wrap">
+          <h2 className="cli-title">Clientes</h2>
+          <span className="cli-count">
+            {contadores.total === 0
+              ? 'Sin registros'
+              : `${contadores.total} ${contadores.total === 1 ? 'registrado' : 'registrados'}`}
+          </span>
         </div>
-        <button className="btn btn-primary btn-sm" onClick={iniciarNuevo}>
+
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => iniciarNuevo('')}>
           <Plus size={15} /> Nuevo cliente
         </button>
       </div>
 
-      {/* KPIs */}
-      <div className="metrics-strip">
-        <div className="metric-card">
-          <div className="metric-label">Total Clientes</div>
-          <div className="metric-value">{kpis.total}</div>
-          <div className="metric-sub">{kpis.activos} activo(s) · {kpis.conViajes} con viajes</div>
+      {/* Barra unificada: búsqueda por DNI / Nombre + filtros segmentados */}
+      <div className="cli-toolbar">
+        <div className="cli-search-box">
+          <Search size={15} className="cli-search-icon" />
+          <input
+            type="text"
+            className="cli-search-input"
+            placeholder="Buscar por DNI, nombre o apellido..."
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+          />
+          {busqueda && (
+            <button
+              type="button"
+              className="cli-search-clear"
+              onClick={() => setBusqueda('')}
+              title="Limpiar búsqueda"
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
-        <div className="metric-card">
-          <div className="metric-label">Cartera Vendida</div>
-          <div className="metric-value">{formatearMonto(kpis.totalVendido, 'USD')}</div>
-          <div className="metric-sub">Suma total de operaciones</div>
-        </div>
-        <div className="metric-card highlight-profit">
-          <div className="metric-label">Saldo por Cobrar</div>
-          <div className="metric-value" style={{ color: kpis.totalSaldo > 0 ? 'var(--danger)' : 'var(--success)' }}>
-            {formatearMonto(kpis.totalSaldo, 'USD')}
-          </div>
-          <div className="metric-sub">{kpis.conSaldo} cliente(s) con saldo</div>
-        </div>
-        <div className="metric-card highlight-warning">
-          <div className="metric-label">Con Cuotas Vencidas</div>
-          <div className="metric-value" style={{ color: kpis.conVencidas > 0 ? 'var(--danger)' : 'var(--success)' }}>
-            {kpis.conVencidas}
-          </div>
-          <div className="metric-sub">Listos para recordar por WA / Email</div>
-        </div>
-      </div>
 
-      {/* Filtros y buscador */}
-      <div className="card" style={{ padding: '14px 16px' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginBottom: '10px' }}>
+        <div className="cli-segments" role="tablist" aria-label="Filtrar clientes">
           {[
-            { value: 'todos', label: `Todos (${kpis.total})` },
-            { value: 'activo', label: `Activos (${kpis.activos})` },
-            { value: 'conSaldo', label: `Con saldo (${kpis.conSaldo})` },
-            { value: 'vencido', label: `Cuota vencida (${kpis.conVencidas})` },
-            { value: 'inactivo', label: 'Inactivos' }
+            { value: 'todos', label: `Todos (${contadores.total})` },
+            { value: 'conSaldo', label: `Con saldo (${contadores.conSaldo})` },
+            { value: 'vencido', label: `Vencida (${contadores.conVencidas})` },
+            { value: 'activo', label: `Activos (${contadores.activos})` }
           ].map((opt) => (
             <button
               key={opt.value}
               type="button"
-              className={`btn btn-sm ${filtroEstado === opt.value ? 'btn-primary' : 'btn-secondary'}`}
+              className={`cli-seg-btn ${filtroEstado === opt.value ? 'is-active' : ''}`}
               onClick={() => setFiltroEstado(opt.value)}
             >
               {opt.label}
             </button>
           ))}
         </div>
-        <div style={{ position: 'relative' }}>
-          <Search size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-          <input
-            type="text"
-            className="input-field"
-            style={{ paddingLeft: '34px' }}
-            placeholder="Buscar por nombre, DNI, correo, teléfono, destino o ticket (TK-...)..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-          />
-        </div>
       </div>
 
-      {/* Grilla de clientes + ficha lateral si hay uno seleccionado */}
-      <div className={detalleActivo ? 'cal-layout' : ''}>
-        <div className="card" style={{ minWidth: 0 }}>
-          <div className="card-header">
-            <div className="card-title-group">
-              <div className="card-icon"><Users size={18} /></div>
-              <div>
-                <h3 className="card-title">Directorio de Clientes ({filtrados.length})</h3>
-                <p className="card-subtitle">Hacé clic en WhatsApp o Correo para enviar un recordatorio o detalle prearmado</p>
-              </div>
+      {/* Workspace Master-Detail */}
+      <div className={`cli-workspace ${detalleActivo ? 'has-detail' : ''}`}>
+        {/* Tabla principal */}
+        <div className="cli-table-surface">
+          {filtrados.length === 0 ? (
+            <div className="cli-empty">
+              <h4>
+                {lista.length === 0
+                  ? 'Todavía no hay clientes registrados'
+                  : 'No encontramos coincidencias'}
+              </h4>
+              <p>
+                {lista.length === 0
+                  ? 'Registrá el primer cliente para asociarle viajes, planes de cobro y seguimientos.'
+                  : `No hay clientes que coincidan con "${busqueda.trim() || filtroEstado}".`}
+              </p>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => iniciarNuevo(busqueda)}>
+                <Plus size={14} /> {busqueda.trim() ? `Registrar "${busqueda.trim()}"` : 'Nuevo cliente'}
+              </button>
             </div>
-          </div>
-
-          <div className="jf-table-wrap">
-            <table className="jf-table">
-              <thead>
-                <tr>
-                  <th>Cliente / DNI</th>
-                  <th>Contacto</th>
-                  <th>Viajes</th>
-                  <th style={{ textAlign: 'right' }}>Vendido</th>
-                  <th style={{ textAlign: 'right' }}>Saldo</th>
-                  <th>Comunicación y acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtrados.length === 0 ? (
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="cli-table">
+                <thead>
                   <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px' }}>
-                      Sin clientes que coincidan con el filtro.
-                    </td>
+                    <th>Cliente</th>
+                    <th>Contacto</th>
+                    <th>Viajes</th>
+                    <th style={{ textAlign: 'right' }}>Situación</th>
                   </tr>
-                ) : (
-                  filtrados.map((item) => {
+                </thead>
+                <tbody>
+                  {filtrados.map((item) => {
                     const c = item.cliente;
                     const seleccionado = clienteDetalleId === c.id;
+                    const dotClass =
+                      item.vencidas > 0
+                        ? 'danger'
+                        : item.saldo > 0.005
+                          ? 'warn'
+                          : item.viajesCount > 0
+                            ? 'ok'
+                            : 'muted';
                     return (
-                      <tr key={c.id} style={seleccionado ? { background: 'rgba(13, 148, 136, 0.06)' } : undefined}>
+                      <tr
+                        key={c.id}
+                        className={seleccionado ? 'is-selected' : undefined}
+                        onClick={() => setClienteDetalleId(seleccionado ? null : c.id)}
+                      >
                         <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="jf-link"
-                              style={{ fontWeight: 700 }}
-                              onClick={() => setClienteDetalleId(seleccionado ? null : c.id)}
-                            >
-                              {c.nombre}
-                            </button>
-                            {item.vencidas > 0 && (
-                              <span className="badge badge-danger" style={{ fontSize: '0.7rem' }}>
-                                {item.vencidas} vencida(s)
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                            {c.documento ? `DNI ${c.documento}` : 'Sin DNI'}
-                            {c.domicilio ? ` · ${c.domicilio}` : ''}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ fontSize: '0.8rem' }}>{c.email || '—'}</div>
-                          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{c.telefono || '—'}</div>
-                        </td>
-                        <td>
-                          <span className="badge badge-neutral">{item.viajesCount} viaje(s)</span>
-                          {item.proximaCuota?.fecha && (
-                            <div style={{ fontSize: '0.72rem', color: item.proximaCuota.fecha < hoy ? '#b91c1c' : 'var(--text-muted)', marginTop: '2px' }}>
-                              Próx: {formatFechaLarga(item.proximaCuota.fecha)}
+                          <div className="cli-identity">
+                            <div className="cli-avatar">{inicialesDe(c.nombre)}</div>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="cli-name">{c.nombre}</div>
+                              <div className="cli-sub mono">
+                                {c.documento ? `DNI ${c.documento}` : 'Sin DNI'}
+                                {c.edad !== '' && c.edad !== undefined ? ` · ${c.edad} años` : ''}
+                              </div>
                             </div>
-                          )}
-                        </td>
-                        <td className="mono" style={{ textAlign: 'right' }}>
-                          {formatearMonto(item.totalVenta, 'USD')}
-                        </td>
-                        <td
-                          className="mono"
-                          style={{
-                            textAlign: 'right',
-                            fontWeight: 700,
-                            color: item.saldo > 0 ? 'var(--danger)' : 'var(--success)'
-                          }}
-                        >
-                          {formatearMonto(item.saldo, 'USD')}
-                        </td>
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ background: '#16a34a', color: '#fff', border: 'none' }}
-                              onClick={() => abrirComunicacion(item, 'whatsapp')}
-                              title="Enviar mensaje por WhatsApp"
-                            >
-                              <MessageCircle size={13} /> WA
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => abrirComunicacion(item, 'email')}
-                              title="Enviar correo electrónico"
-                            >
-                              <Mail size={13} /> Mail
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm btn-icon-only"
-                              onClick={() => setClienteDetalleId(seleccionado ? null : c.id)}
-                              title="Ver ficha completa"
-                            >
-                              <Eye size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm btn-icon-only"
-                              onClick={() => setEditando(c)}
-                              title="Editar"
-                            >
-                              <Edit2 size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm btn-icon-only"
-                              onClick={() => eliminar(c.id)}
-                              title="Eliminar"
-                            >
-                              <Trash2 size={14} />
-                            </button>
                           </div>
+                        </td>
+                        <td>
+                          <div style={{ fontSize: '0.82rem', color: 'var(--text-main)' }}>{c.telefono || '—'}</div>
+                          <div className="cli-sub">{c.email || '—'}</div>
+                        </td>
+                        <td>
+                          <span style={{ fontSize: '0.82rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                            {item.viajesCount === 0
+                              ? 'Sin viajes'
+                              : `${item.viajesCount} ${item.viajesCount === 1 ? 'viaje' : 'viajes'}`}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          {item.saldosPorMoneda.length > 0 ? (
+                            <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                              <span className="cli-status-pill" style={{ color: item.vencidas > 0 ? 'var(--danger)' : 'var(--warning)' }}>
+                                <span className={`cli-dot ${dotClass}`} />
+                                {item.vencidas > 0 ? `${item.vencidas} vencida(s)` : 'Saldo pendiente'}
+                              </span>
+                              <span className="cli-sub mono">
+                                {item.saldosPorMoneda.map(([mon, val]) => formatearMonto(val, mon)).join(' · ')}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="cli-status-pill" style={{ color: item.viajesCount > 0 ? 'var(--success)' : 'var(--text-muted)' }}>
+                              <span className={`cli-dot ${dotClass}`} />
+                              {item.viajesCount > 0 ? 'Al día' : 'Sin saldo'}
+                            </span>
+                          )}
                         </td>
                       </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
-        {/* Panel lateral de ficha completa del cliente */}
+        {/* Panel derecho: Ficha del cliente seleccionado */}
         {detalleActivo && (
-          <div className="card" style={{ minWidth: 0 }}>
-            <div className="card-header">
-              <div className="card-title-group">
-                <div className="card-icon"><FileText size={18} /></div>
-                <div>
-                  <h3 className="card-title">{detalleActivo.cliente.nombre}</h3>
-                  <p className="card-subtitle">
-                    {detalleActivo.cliente.documento ? `DNI ${detalleActivo.cliente.documento} · ` : ''}
-                    Alta {detalleActivo.cliente.fechaAlta ? formatFechaLarga(detalleActivo.cliente.fechaAlta) : '—'}
-                  </p>
+          <aside className="cli-inspector">
+            <div className="cli-inspector-head">
+              <div className="cli-inspector-top">
+                <div className="cli-identity">
+                  <div className="cli-avatar is-lg">{inicialesDe(detalleActivo.cliente.nombre)}</div>
+                  <div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                      {detalleActivo.cliente.nombre}
+                    </div>
+                    <div className="cli-sub mono">
+                      {detalleActivo.cliente.documento ? `DNI ${detalleActivo.cliente.documento}` : 'Sin DNI'}
+                      {detalleActivo.cliente.edad !== '' && detalleActivo.cliente.edad !== undefined
+                        ? ` · ${detalleActivo.cliente.edad} años`
+                        : ''}
+                    </div>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-icon-only"
+                  onClick={() => setClienteDetalleId(null)}
+                  title="Cerrar ficha"
+                >
+                  <X size={14} />
+                </button>
               </div>
-              <button className="btn btn-secondary btn-sm btn-icon-only" onClick={() => setClienteDetalleId(null)} title="Cerrar ficha">
-                <X size={14} />
-              </button>
+
+              <div className="cli-inspector-actions">
+                {onIniciarViaje && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ flex: '1 1 auto' }}
+                    onClick={() => onIniciarViaje(detalleActivo.cliente)}
+                  >
+                    <Plane size={14} /> Cargar nuevo viaje
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-icon-only"
+                  onClick={() => abrirComunicacion(detalleActivo, 'whatsapp')}
+                  title="Enviar WhatsApp"
+                >
+                  <MessageCircle size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-icon-only"
+                  onClick={() => abrirComunicacion(detalleActivo, 'email')}
+                  title="Enviar Correo"
+                >
+                  <Mail size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-icon-only"
+                  onClick={() => {
+                    setErrorForm('');
+                    setClienteDuplicado(null);
+                    setEditando(detalleActivo.cliente);
+                  }}
+                  title="Editar datos personales"
+                >
+                  <Edit2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm btn-icon-only"
+                  onClick={() => eliminar(detalleActivo.cliente.id)}
+                  title="Eliminar cliente"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="panel-inset" style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <div><strong>Email:</strong> {detalleActivo.cliente.email || 'No cargado'}</div>
-                <div><strong>Teléfono:</strong> {detalleActivo.cliente.telefono || 'No cargado'}</div>
+            {/* Datos personales (separados del viaje) */}
+            <div className="cli-inspector-section">
+              <div className="cli-section-label">
+                <span>Datos personales</span>
+                <span>Alta {detalleActivo.cliente.fechaAlta ? formatFechaLarga(detalleActivo.cliente.fechaAlta) : '—'}</span>
+              </div>
+              <div className="cli-kv-grid">
+                <div>
+                  <div className="cli-kv-label">Nombre</div>
+                  <div className="cli-kv-val">{detalleActivo.cliente.nombrePila || '—'}</div>
+                </div>
+                <div>
+                  <div className="cli-kv-label">Apellido</div>
+                  <div className="cli-kv-val">{detalleActivo.cliente.apellido || '—'}</div>
+                </div>
+                <div>
+                  <div className="cli-kv-label">DNI</div>
+                  <div className="cli-kv-val mono">{detalleActivo.cliente.documento || '—'}</div>
+                </div>
+                <div>
+                  <div className="cli-kv-label">Fecha nac. / Edad</div>
+                  <div className="cli-kv-val">
+                    {detalleActivo.cliente.fechaNacimiento ? formatFechaLarga(detalleActivo.cliente.fechaNacimiento) : '—'}
+                    {detalleActivo.cliente.edad !== '' && detalleActivo.cliente.edad !== undefined
+                      ? ` (${detalleActivo.cliente.edad})`
+                      : ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="cli-kv-label">Celular</div>
+                  <div className="cli-kv-val">{detalleActivo.cliente.telefono || '—'}</div>
+                </div>
+                <div>
+                  <div className="cli-kv-label">Correo electrónico</div>
+                  <div className="cli-kv-val">{detalleActivo.cliente.email || '—'}</div>
+                </div>
                 {detalleActivo.cliente.domicilio && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <MapPin size={13} /> {detalleActivo.cliente.domicilio}
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <div className="cli-kv-label">Domicilio</div>
+                    <div className="cli-kv-val">{detalleActivo.cliente.domicilio}</div>
                   </div>
                 )}
                 {detalleActivo.cliente.observaciones && (
-                  <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>{detalleActivo.cliente.observaciones}</div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <div className="cli-kv-label">Observaciones</div>
+                    <div className="cli-kv-val" style={{ color: 'var(--text-secondary)' }}>{detalleActivo.cliente.observaciones}</div>
+                  </div>
                 )}
-                <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
-                  <button
-                    className="btn btn-sm"
-                    style={{ background: '#16a34a', color: '#fff', border: 'none' }}
-                    onClick={() => abrirComunicacion(detalleActivo, 'whatsapp')}
-                  >
-                    <MessageCircle size={13} /> Enviar WhatsApp
-                  </button>
-                  <button className="btn btn-secondary btn-sm" onClick={() => abrirComunicacion(detalleActivo, 'email')}>
-                    <Mail size={13} /> Enviar Correo
-                  </button>
-                  <button className="btn btn-secondary btn-sm" onClick={() => setEditando(detalleActivo.cliente)}>
-                    <Edit2 size={13} /> Editar datos
-                  </button>
-                </div>
               </div>
+            </div>
 
-              <div>
-                <h4 style={{ fontSize: '0.86rem', margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Plane size={14} /> Viajes y Paquetes ({detalleActivo.viajesCount})
-                </h4>
-                {detalleActivo.resumen.movimientos.length === 0 ? (
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Sin viajes registrados.</p>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {detalleActivo.resumen.movimientos.map((m) => (
-                      <div key={m.ventaId} className="row-soft" style={{ fontSize: '0.8rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                          <div>
-                            <span className="badge badge-neutral mono" style={{ marginRight: '6px' }}>{m.codigoTicket}</span>
-                            <strong>{m.destino}</strong>
-                          </div>
-                          {onAbrirFicha && (
-                            <button className="btn btn-secondary btn-sm" onClick={() => onAbrirFicha(m.ventaId, 'datos')}>
-                              <ExternalLink size={12} /> Ficha
+            {/* Viajes 1:N */}
+            <div className="cli-inspector-section">
+              <div className="cli-section-label">
+                <span>Viajes contratados ({detalleActivo.viajesCount})</span>
+                <span>Responsable de pago</span>
+              </div>
+              {detalleActivo.resumen.movimientos.length === 0 ? (
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  Este cliente todavía no tiene viajes cargados.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {detalleActivo.resumen.movimientos.map((m) => (
+                    <div key={m.ventaId} className="cli-trip-row">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <span className="mono" style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginRight: '6px' }}>
+                            {m.codigoTicket}
+                          </span>
+                          <strong style={{ fontSize: '0.84rem' }}>{m.destino}</strong>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                          {m.saldo > 0.005 && onRegistrarCobroCliente && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                              onClick={() =>
+                                setCobroModalTarget({
+                                  cliente:
+                                    detalleActivo.cliente?.nombre ||
+                                    `${detalleActivo.cliente?.nombrePila || ''} ${detalleActivo.cliente?.apellido || ''}`.trim(),
+                                  clienteId: detalleActivo.cliente?.id || '',
+                                  cotizacionId: m.ventaId,
+                                  codigoTicket: m.codigoTicket,
+                                  saldo: m.saldo,
+                                  moneda: m.moneda || 'USD'
+                                })
+                              }
+                            >
+                              <CreditCard size={11} /> Cobrar
                             </button>
                           )}
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', gap: '8px', flexWrap: 'wrap' }}>
-                          <span>Total: <strong className="mono">{formatearMonto(m.totalVenta, m.moneda)}</strong></span>
-                          <span>Cobrado: <strong className="mono" style={{ color: 'var(--success)' }}>{formatearMonto(m.cobrado, m.moneda)}</strong></span>
-                          <span>Saldo: <strong className="mono" style={{ color: m.saldo > 0 ? 'var(--danger)' : 'var(--success)' }}>{formatearMonto(m.saldo, m.moneda)}</strong></span>
+                          {onAbrirFicha && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                              onClick={() => onAbrirFicha(m.ventaId, 'datos')}
+                            >
+                              Ticket <ExternalLink size={11} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                            title="Ver estado de cuenta del cliente y exportar PDF"
+                            onClick={() => {
+                              const q = (cotizaciones || []).find((x) => x.id === m.ventaId);
+                              if (q) setEstadoCuentaQuote(q);
+                            }}
+                          >
+                            <FileText size={11} /> Estado cuenta
+                          </button>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {detalleActivo.resumen.cuotasPendientes.length > 0 && (
-                <div>
-                  <h4 style={{ fontSize: '0.86rem', margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <CalendarClock size={14} /> Próximas cuotas pendientes ({detalleActivo.resumen.cuotasPendientes.length})
-                  </h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    {detalleActivo.resumen.cuotasPendientes.slice(0, 5).map((cuo) => (
-                      <div key={cuo.id} className="row-soft" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
-                        <div>
-                          <strong>{cuo.concepto}</strong> · {cuo.destino}
-                          <div style={{ color: cuo.fecha && cuo.fecha < hoy ? '#b91c1c' : 'var(--text-muted)' }}>
-                            Vence {cuo.fecha ? formatFechaLarga(cuo.fecha) : 'Sin fecha'}
-                          </div>
-                        </div>
-                        <strong className="mono">{formatearMonto(cuo.saldo, cuo.moneda)}</strong>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.77rem', color: 'var(--text-secondary)' }}>
+                        <span>Venta: <strong className="mono">{formatearMonto(m.totalVenta, m.moneda)}</strong></span>
+                        <span>Cobrado: <strong className="mono" style={{ color: 'var(--success)' }}>{formatearMonto(m.cobrado, m.moneda)}</strong></span>
+                        <span>Saldo: <strong className="mono" style={{ color: m.saldo > 0 ? 'var(--danger)' : 'var(--success)' }}>{formatearMonto(m.saldo, m.moneda)}</strong></span>
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
-          </div>
+
+            {/* Próximas cuotas */}
+            {detalleActivo.resumen.cuotasPendientes.length > 0 && (
+              <div className="cli-inspector-section">
+                <div className="cli-section-label">
+                  <span>Próximos vencimientos ({detalleActivo.resumen.cuotasPendientes.length})</span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {detalleActivo.resumen.cuotasPendientes.slice(0, 4).map((cuo) => (
+                    <div
+                      key={cuo.id}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.79rem', padding: '6px 0', borderBottom: '1px dashed var(--border)' }}
+                    >
+                      <div>
+                        <strong>{cuo.concepto}</strong>
+                        <div style={{ fontSize: '0.73rem', color: cuo.fecha && cuo.fecha < hoy ? 'var(--danger)' : 'var(--text-muted)' }}>
+                          {cuo.fecha ? formatFechaLarga(cuo.fecha) : 'Sin fecha'} · {cuo.destino}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                        <strong className="mono">{formatearMonto(cuo.saldo, cuo.moneda)}</strong>
+                        {onRegistrarCobroCliente && cuo.saldo > 0.005 && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                            onClick={() =>
+                              setCobroModalTarget({
+                                cliente:
+                                  detalleActivo.cliente?.nombre ||
+                                  `${detalleActivo.cliente?.nombrePila || ''} ${detalleActivo.cliente?.apellido || ''}`.trim(),
+                                clienteId: detalleActivo.cliente?.id || '',
+                                cotizacionId: cuo.ventaId,
+                                codigoTicket: cuo.codigoTicket || (cuo.ventaId ? String(cuo.ventaId).replace(/^COT-/, 'TK-') : ''),
+                                cuotaId: cuo.id,
+                                cuotaConcepto: cuo.concepto,
+                                saldo: cuo.saldo,
+                                moneda: cuo.moneda || 'USD'
+                              })
+                            }
+                          >
+                            Cobrar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
         )}
       </div>
 
-      {/* Modal Crear / Editar cliente */}
-      {(nuevo || editando) && (
+      {/* Modal Alta / Edición de Cliente */}
+      {formActivo && (
         <div className="modal-backdrop" onClick={() => { setEditando(null); setNuevo(null); }}>
           <div className="modal-content" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h3 className="card-title" style={{ margin: 0 }}>{editando ? 'Editar cliente' : 'Nuevo cliente'}</h3>
-              <button className="modal-close-btn" onClick={() => { setEditando(null); setNuevo(null); }}>×</button>
+              <button type="button" className="modal-close-btn" onClick={() => { setEditando(null); setNuevo(null); }}>×</button>
             </div>
             <div className="modal-body">
               {(() => {
-                const c = editando || nuevo;
+                const c = formActivo;
                 const setC = editando ? setEditando : setNuevo;
+                const edadCalculada = calcularEdad(c.fechaNacimiento);
+                const avisoDup = dupEnVivo;
                 return (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div>
-                      <label className="form-label">Nombre / Razón social</label>
-                      <input type="text" className="input-field" value={c.nombre} onChange={(e) => setC({ ...c, nombre: e.target.value })} />
-                    </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {(errorForm || avisoDup) && (
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '8px',
+                          background: 'var(--danger-bg)',
+                          border: '1px solid var(--danger-border)',
+                          color: 'var(--danger)',
+                          fontSize: '0.82rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px'
+                        }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <AlertTriangle size={14} />
+                          {errorForm || `El DNI ${avisoDup.documento} ya pertenece a ${avisoDup.nombre}.`}
+                        </span>
+                        {(clienteDuplicado || avisoDup) && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ alignSelf: 'flex-start' }}
+                            onClick={() => {
+                              const target = clienteDuplicado || avisoDup;
+                              setClienteDetalleId(target.id);
+                              setEditando(null);
+                              setNuevo(null);
+                              setErrorForm('');
+                              setClienteDuplicado(null);
+                            }}
+                          >
+                            Ver ficha de {(clienteDuplicado || avisoDup).nombre}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                       <div>
-                        <label className="form-label">Documento / DNI</label>
-                        <input type="text" className="input-field" value={c.documento} onChange={(e) => setC({ ...c, documento: e.target.value })} />
+                        <label className="form-label">Nombre *</label>
+                        <input
+                          type="text"
+                          className="input-field"
+                          value={c.nombrePila ?? ''}
+                          onChange={(e) => setC({ ...c, nombrePila: e.target.value, nombre: `${e.target.value} ${c.apellido || ''}`.trim() })}
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label">Apellido *</label>
+                        <input
+                          type="text"
+                          className="input-field"
+                          value={c.apellido ?? ''}
+                          onChange={(e) => setC({ ...c, apellido: e.target.value, nombre: `${c.nombrePila || ''} ${e.target.value}`.trim() })}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 100px', gap: '10px' }}>
+                      <div>
+                        <label className="form-label">DNI *</label>
+                        <input
+                          type="text"
+                          className="input-field mono"
+                          value={c.documento}
+                          onChange={(e) => {
+                            setErrorForm('');
+                            setClienteDuplicado(null);
+                            setC({ ...c, documento: e.target.value });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label">Fecha de nacimiento</label>
+                        <input
+                          type="date"
+                          className="input-field"
+                          value={c.fechaNacimiento || ''}
+                          onChange={(e) => setC({ ...c, fechaNacimiento: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label">Edad</label>
+                        <input
+                          type="text"
+                          className="input-field"
+                          value={edadCalculada !== '' ? `${edadCalculada} años` : '—'}
+                          readOnly
+                          disabled
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                      <div>
+                        <label className="form-label">Celular</label>
+                        <input type="text" className="input-field" value={c.telefono} onChange={(e) => setC({ ...c, telefono: e.target.value })} />
+                      </div>
+                      <div>
+                        <label className="form-label">Correo electrónico</label>
+                        <input type="email" className="input-field" value={c.email} onChange={(e) => setC({ ...c, email: e.target.value })} />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px', gap: '10px' }}>
+                      <div>
+                        <label className="form-label">Domicilio (opcional)</label>
+                        <input type="text" className="input-field" value={c.domicilio} onChange={(e) => setC({ ...c, domicilio: e.target.value })} />
                       </div>
                       <div>
                         <label className="form-label">Estado</label>
@@ -597,94 +886,65 @@ export default function ClientesView({
                         </select>
                       </div>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                      <div>
-                        <label className="form-label">Email</label>
-                        <input type="email" className="input-field" value={c.email} onChange={(e) => setC({ ...c, email: e.target.value })} />
-                      </div>
-                      <div>
-                        <label className="form-label">Teléfono / WhatsApp</label>
-                        <input type="text" className="input-field" value={c.telefono} onChange={(e) => setC({ ...c, telefono: e.target.value })} />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="form-label">Domicilio</label>
-                      <input type="text" className="input-field" value={c.domicilio} onChange={(e) => setC({ ...c, domicilio: e.target.value })} />
-                    </div>
+
                     <div>
                       <label className="form-label">Observaciones</label>
-                      <textarea className="input-field" value={c.observaciones} onChange={(e) => setC({ ...c, observaciones: e.target.value })} rows={3} />
+                      <textarea className="input-field" value={c.observaciones} onChange={(e) => setC({ ...c, observaciones: e.target.value })} rows={2} />
                     </div>
                   </div>
                 );
               })()}
             </div>
             <div className="modal-footer">
-              <button className="btn btn-secondary btn-sm" onClick={() => { setEditando(null); setNuevo(null); }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditando(null); setNuevo(null); }}>
                 <X size={14} /> Cancelar
               </button>
               <button
+                type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => {
-                  if (editando) guardarEdicion();
-                  else {
-                    const norm = normalizarCliente(nuevo);
-                    if (norm.nombre) {
-                      persistir([norm, ...lista]);
-                      setNuevo(null);
-                    }
-                  }
-                }}
+                disabled={Boolean(dupEnVivo)}
+                onClick={() => validarYGuardarCliente(formActivo, Boolean(editando))}
               >
-                <Save size={14} /> Guardar
+                <Save size={14} /> Guardar cliente
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Modal Enviar WhatsApp / Correo */}
+      {/* Modal Contactar (WhatsApp / Correo) */}
       {modalMensaje && (
         <div className="modal-backdrop" onClick={() => setModalMensaje(null)}>
-          <div className="modal-content" style={{ maxWidth: '600px' }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content" style={{ maxWidth: '580px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div className="card-title-group">
-                <div className="card-icon">
-                  {modalMensaje.canal === 'whatsapp' ? <MessageCircle size={18} /> : <Mail size={18} />}
-                </div>
-                <div>
-                  <h3 className="card-title">Contactar a {modalMensaje.cliente.nombre}</h3>
-                  <p className="card-subtitle">
-                    Tel: {modalMensaje.cliente.telefono || 'Sin teléfono'} · Email: {modalMensaje.cliente.email || 'Sin correo'}
-                  </p>
-                </div>
+              <div>
+                <h3 className="card-title" style={{ margin: 0 }}>Contactar a {modalMensaje.cliente.nombre}</h3>
+                <p className="card-subtitle">
+                  {modalMensaje.cliente.telefono || 'Sin celular'} · {modalMensaje.cliente.email || 'Sin correo'}
+                </p>
               </div>
-              <button className="modal-close-btn" onClick={() => setModalMensaje(null)}>×</button>
+              <button type="button" className="modal-close-btn" onClick={() => setModalMensaje(null)}>×</button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div>
-                <label className="form-label">Plantilla rápida</label>
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {[
-                    { id: 'proxima', label: 'Próxima cuota' },
-                    { id: 'vencida', label: 'Cuota vencida' },
-                    { id: 'itinerario', label: 'Resumen del viaje' },
-                    { id: 'libre', label: 'Mensaje libre' }
-                  ].map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      className={`btn btn-sm ${modalMensaje.plantilla === tpl.id ? 'btn-primary' : 'btn-secondary'}`}
-                      onClick={() => cambiarPlantilla(tpl.id)}
-                    >
-                      {tpl.label}
-                    </button>
-                  ))}
-                </div>
+              <div className="cli-segments">
+                {[
+                  { id: 'proxima', label: 'Próxima cuota' },
+                  { id: 'vencida', label: 'Cuota vencida' },
+                  { id: 'itinerario', label: 'Resumen viaje' },
+                  { id: 'libre', label: 'Mensaje libre' }
+                ].map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className={`cli-seg-btn ${modalMensaje.plantilla === tpl.id ? 'is-active' : ''}`}
+                    onClick={() => cambiarPlantilla(tpl.id)}
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
               </div>
-
               <div>
-                <label className="form-label">Asunto (para correo)</label>
+                <label className="form-label">Asunto</label>
                 <input
                   type="text"
                   className="input-field"
@@ -692,12 +952,11 @@ export default function ClientesView({
                   onChange={(e) => setModalMensaje((p) => ({ ...p, asunto: e.target.value }))}
                 />
               </div>
-
               <div>
                 <label className="form-label">Mensaje</label>
                 <textarea
                   className="input-field"
-                  rows={5}
+                  rows={4}
                   value={modalMensaje.cuerpo}
                   onChange={(e) => setModalMensaje((p) => ({ ...p, cuerpo: e.target.value }))}
                 />
@@ -705,24 +964,47 @@ export default function ClientesView({
             </div>
             <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
               <button type="button" className="btn btn-secondary btn-sm" onClick={copiarMensaje}>
-                {copiado ? <><Check size={14} /> Copiado</> : <><Copy size={14} /> Copiar texto</>}
+                {copiado ? <><Check size={14} /> Copiado</> : <><Copy size={14} /> Copiar</>}
               </button>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '8px' }}>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={enviarPorEmail}>
-                  <Mail size={14} /> Enviar por Correo
+                  <Mail size={14} /> Correo
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ background: '#16a34a', color: '#fff', border: 'none' }}
-                  onClick={enviarPorWhatsApp}
-                >
-                  <MessageCircle size={14} /> Abrir en WhatsApp
+                <button type="button" className="btn btn-primary btn-sm" onClick={enviarPorWhatsApp}>
+                  <MessageCircle size={14} /> WhatsApp
                 </button>
               </div>
             </div>
           </div>
         </div>
+      )}
+      {/* Modal de cobro directo desde la ficha del cliente */}
+      {cobroModalTarget && onRegistrarCobroCliente && (
+        <RegistrarCobroModal
+          key={`cobro-cli-${cobroModalTarget.cotizacionId}-${cobroModalTarget.cuotaId || 'viaje'}`}
+          cobro={cobroModalTarget}
+          clientesUnicos={[cobroModalTarget.cliente].filter(Boolean)}
+          cobros={cobrosImputadosTodos}
+          pagosClientes={pagosClientes}
+          pagosTTOO={pagosTTOO}
+          cotizaciones={cotizaciones}
+          planesCobro={planesCobro}
+          cajas={cajas}
+          onCerrar={() => setCobroModalTarget(null)}
+          onGuardar={(pagosNuevos) => {
+            onRegistrarCobroCliente(pagosNuevos);
+            setCobroModalTarget(null);
+          }}
+        />
+      )}
+      {estadoCuentaQuote && (
+        <EstadoCuentaModal
+          quote={estadoCuentaQuote}
+          cliente={detalleActivo?.cliente || null}
+          planesCobro={planesCobro}
+          pagosClientes={pagosClientes}
+          onClose={() => setEstadoCuentaQuote(null)}
+        />
       )}
     </div>
   );

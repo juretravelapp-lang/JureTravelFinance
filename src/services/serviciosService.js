@@ -21,14 +21,16 @@
 
 export const TIPO_AEREO = 'aereo';
 
-export const TIPOS_SERVICIO = ['aereo', 'hotel', 'traslados', 'asistencia', 'extra'];
+export const TIPOS_SERVICIO = ['aereo', 'hotel', 'traslados', 'excursiones', 'asistencia', 'alquiler_autos', 'extra'];
 
 export const SECCION_LABEL = {
   aereo: 'Aéreos',
-  hotel: 'Hotel',
+  hotel: 'Hoteles',
   traslados: 'Traslados',
-  asistencia: 'Asistencia',
-  extra: 'Extra',
+  excursiones: 'Excursiones',
+  asistencia: 'Asistencia al viajero',
+  alquiler_autos: 'Alquiler de automóviles',
+  extra: 'Otros servicios',
   manual: 'Manual'
 };
 
@@ -38,15 +40,19 @@ const NOMBRE_DEFAULT = {
   aereo: 'Pasajes Aéreos',
   hotel: 'Alojamiento',
   traslados: 'Traslados',
+  excursiones: 'Excursión',
   asistencia: 'Asistencia al Viajero',
-  extra: 'Servicio Extra'
+  alquiler_autos: 'Alquiler de Automóviles',
+  extra: 'Otro Servicio'
 };
 
 const POLITICA_DEFAULT = {
   aereo: 'NO REEM',
   hotel: 'Reembolsable hasta vencimiento',
   traslados: 'Incluido',
+  excursiones: 'Según proveedor',
   asistencia: 'Cancelable sin cargo',
+  alquiler_autos: 'Según proveedor',
   extra: ''
 };
 
@@ -142,6 +148,9 @@ export function nombreAereoDesdeTramos(tramos) {
 export function createEmptyOferta({
   proveedorId = '',
   proveedor = '',
+  costo = 0,
+  vencimientoTTOO = '',
+  politicaReembolso = '',
   esBasePresupuesto = false
 } = {}) {
   const idProveedor = proveedorId || proveedorIdDe(proveedor);
@@ -149,9 +158,9 @@ export function createEmptyOferta({
     id: nuevoIdOferta(),
     proveedorId: idProveedor,
     proveedor: proveedor || nombreProveedorDe(idProveedor),
-    costo: 0,
-    vencimientoTTOO: '',
-    politicaReembolso: '',
+    costo: redondear(Number(costo) || 0),
+    vencimientoTTOO: vencimientoTTOO || '',
+    politicaReembolso: politicaReembolso || '',
     esBasePresupuesto: Boolean(esBasePresupuesto)
   };
 }
@@ -405,6 +414,9 @@ export function normalizarItem(item) {
     return {
       ...base,
       nombre: base.nombre || nombreAereoDesdeTramos(tramos) || NOMBRE_DEFAULT.aereo,
+      codigoServicio: item.codigoServicio || '',
+      comentario: item.comentario || item.detalles || '',
+      aerolinea: item.aerolinea || '',
       estadoVuelo: item.estadoVuelo || 'SinReservar',
       fechaReserva: item.fechaReserva || '',
       fechaEmision: item.fechaEmision || '',
@@ -415,9 +427,10 @@ export function normalizarItem(item) {
 
   return {
     ...base,
+    comentario: item.comentario || item.detalles || '',
     estadoReserva: item.estadoReserva || 'Reservado',
     fechaReserva: item.fechaReserva || item.fechaEmision || '',
-    reglaVencimiento: 'semanaAntesViaje'
+    reglaVencimiento: item.reglaVencimiento || 'semanaAntesViaje'
   };
 }
 

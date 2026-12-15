@@ -19,6 +19,7 @@ import {
   Filter
 } from 'lucide-react';
 import CalendarioMensual from '../Calendario/CalendarioMensual';
+import './calendarios.css';
 import FlujoCajaBSP from './FlujoCajaBSP';
 import ConfirmDialog from '../Common/ConfirmDialog';
 import RegistrarPagoLiquidacionModal from '../Common/RegistrarPagoLiquidacionModal';
@@ -53,11 +54,18 @@ const MEDIOS_PAGO = ['Transferencia', 'Efectivo', 'Tarjeta', 'Cheque', 'Otro'];
 /* -------------------------------------------------------------------------- */
 /* Modal: registrar pago (parcial) sobre una obligación                       */
 /* -------------------------------------------------------------------------- */
-function RegistrarPagoModal({ pago, onClose, onRegistrarPago }) {
+function RegistrarPagoModal({ pago, cajas = [], onClose, onRegistrarPago }) {
   const [monto, setMonto] = useState(String(Math.max(pago.saldo, 0).toFixed(2)));
   const [fecha, setFecha] = useState(hoyISO());
   const [medio, setMedio] = useState('Transferencia');
   const [nota, setNota] = useState('');
+  const [esAdelantoAgencia, setEsAdelantoAgencia] = useState(false);
+  const [cajaId] = useState(() => {
+    const mon = (pago.moneda || 'USD').toUpperCase();
+    const activas = (cajas || []).filter((c) => c.activa !== false);
+    const match = activas.find((c) => c.moneda === mon);
+    return match?.id || activas[0]?.id || '';
+  });
 
   const montoNum = Number(monto) || 0;
   const saldoResultante = Math.max(pago.saldo - montoNum, 0);
@@ -76,7 +84,9 @@ function RegistrarPagoModal({ pago, onClose, onRegistrarPago }) {
       fecha,
       medio,
       nota,
-      moneda: pago.moneda
+      moneda: pago.moneda,
+      cajaId,
+      esAdelantoAgencia
     });
     onClose();
   };
@@ -166,6 +176,21 @@ function RegistrarPagoModal({ pago, onClose, onRegistrarPago }) {
             </div>
           </div>
 
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '0.82rem', cursor: 'pointer', padding: '8px 10px', borderRadius: '8px', background: esAdelantoAgencia ? 'rgba(245, 158, 11, 0.1)' : 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+            <input
+              type="checkbox"
+              checked={esAdelantoAgencia}
+              onChange={(e) => setEsAdelantoAgencia(e.target.checked)}
+              style={{ marginTop: '2px' }}
+            />
+            <span>
+              <strong>Adelanto de fondos propios de la agencia</strong>
+              <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                Clasifica este pago real como capital adelantado (un único egreso de caja).
+              </span>
+            </span>
+          </label>
+
           <div className="row-soft" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
               Saldo después de este pago
@@ -233,6 +258,7 @@ export default function CalendarioPagosView({
   planesCobro = [],
   pagosTTOO = [],
   pagosTTOOManuales = [],
+  cajas = [],
   onRegistrarPago,
   onRegistrarPagosLote,
   onEliminarPago,
@@ -243,6 +269,7 @@ export default function CalendarioPagosView({
   const [mes, setMes] = useState(mesDeISO(hoy));
   const [diaSeleccionado, setDiaSeleccionado] = useState(null);
   const [rangoPeriodo, setRangoPeriodo] = useState('todos'); // 'todos' | 'semana' | 'mes'
+  const [filtroSituacion, setFiltroSituacion] = useState('ambos'); // 'ambos' | 'vencidas' | 'en_plazo'
   const [filtroProveedor, setFiltroProveedor] = useState('todos');
   const [filtroEstado, setFiltroEstado] = useState('todos');
   const [busqueda, setBusqueda] = useState('');
@@ -519,6 +546,7 @@ export default function CalendarioPagosView({
 
   const hayFiltrosActivos = Boolean(
     rangoPeriodo !== 'todos' ||
+    filtroSituacion !== 'ambos' ||
     filtroProveedor !== 'todos' ||
     filtroEstado !== 'todos' ||
     busqueda.trim() ||
@@ -527,6 +555,7 @@ export default function CalendarioPagosView({
 
   const limpiarFiltros = () => {
     setRangoPeriodo('todos');
+    setFiltroSituacion('ambos');
     setFiltroProveedor('todos');
     setFiltroEstado('todos');
     setBusqueda('');
@@ -545,9 +574,107 @@ export default function CalendarioPagosView({
           importeTotal: Number(p.montoTotal) || 0,
           moneda: p.moneda || 'USD',
           nivel: nivelTemporal(p, hoy)
-        })),
-    [filtradosParaCalendario, hoy]
+        }))
+        .filter((ev) => {
+          if (filtroSituacion === 'vencidas') return ev.nivel === 'vencido';
+          if (filtroSituacion === 'en_plazo') return ev.nivel !== 'vencido';
+          return true;
+        }),
+    [filtradosParaCalendario, hoy, filtroSituacion]
   );
+
+  // Separa automáticamente obligaciones vencidas (< hoy impagas) de vencimientos normales (>= hoy o fecha elegida)
+  const {
+    itemsVencidos,
+    gruposEnPlazo,
+    itemsDiaNormal,
+    totalesVencidosMoneda,
+    totalesNormalMoneda,
+    totalesGeneralMoneda,
+    resumenVencidoHoy
+  } = useMemo(() => {
+    const vencidos = [];
+    const normales = [];
+
+    filtradosParaCalendario.forEach((p) => {
+      const fecha = p.fechaVencimiento ? String(p.fechaVencimiento).slice(0, 10) : '';
+      const saldo = Math.max(Number(p.saldo) || 0, 0);
+      const pagado = p.estado === 'Pagado' || saldo <= 0.005;
+      const esVencido = !pagado && Boolean(fecha) && fecha < hoy;
+      const diasAtraso = esVencido ? Math.abs(diasHasta(fecha, hoy) || 0) : 0;
+      const monedaP = (p.moneda || 'USD').toUpperCase();
+      const ticketLabel = p.codigoTicket || (p.cotizacionId ? String(p.cotizacionId).replace(/^COT-/, 'TK-') : '');
+
+      const reg = {
+        ...p,
+        fecha,
+        saldoPendiente: saldo,
+        pagadoBool: pagado,
+        esVencido,
+        diasAtraso,
+        moneda: monedaP,
+        ticketLabel
+      };
+
+      if (esVencido) {
+        vencidos.push(reg);
+      } else if (!pagado || (diaSeleccionado && fecha === diaSeleccionado)) {
+        normales.push(reg);
+      }
+    });
+
+    vencidos.sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
+    normales.sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
+
+    const diaNorm = diaSeleccionado
+      ? normales.filter((it) => it.fecha === diaSeleccionado)
+      : normales;
+
+    const gruposMap = new Map();
+    diaNorm.forEach((it) => {
+      const f = it.fecha || 'sin-fecha';
+      if (!gruposMap.has(f)) gruposMap.set(f, []);
+      gruposMap.get(f).push(it);
+    });
+    const grupos = Array.from(gruposMap.entries())
+      .sort(([fa], [fb]) => {
+        if (fa === 'sin-fecha') return 1;
+        if (fb === 'sin-fecha') return -1;
+        return fa.localeCompare(fb);
+      })
+      .map(([fecha, items]) => ({ fecha, items }));
+
+    const sumarPorMoneda = (arr) => {
+      const map = new Map();
+      arr.forEach((it) => {
+        if (it.pagadoBool) return;
+        const m = it.moneda || 'USD';
+        map.set(m, (map.get(m) || 0) + (Number(it.saldoPendiente) || 0));
+      });
+      return map;
+    };
+
+    const vencMap = sumarPorMoneda(vencidos);
+    const normMap = sumarPorMoneda(diaNorm);
+    const genMap = new Map(normMap);
+    vencMap.forEach((val, mon) => {
+      genMap.set(mon, (genMap.get(mon) || 0) + val);
+    });
+
+    const resumenVencHoy = Array.from(vencMap.entries())
+      .filter(([, total]) => total > 0.005)
+      .map(([monedaV, total]) => ({ moneda: monedaV, total }));
+
+    return {
+      itemsVencidos: vencidos,
+      gruposEnPlazo: grupos,
+      itemsDiaNormal: diaNorm,
+      totalesVencidosMoneda: Array.from(vencMap.entries()),
+      totalesNormalMoneda: Array.from(normMap.entries()),
+      totalesGeneralMoneda: Array.from(genMap.entries()),
+      resumenVencidoHoy: resumenVencHoy
+    };
+  }, [filtradosParaCalendario, hoy, diaSeleccionado]);
 
   const fechaResumenDia = diaSeleccionado || hoy;
   const resumenDia = useMemo(() => {
@@ -708,562 +835,367 @@ export default function CalendarioPagosView({
   }, [cotizaciones, agenda]);
 
   return (
-    <div>
-      {/* Encabezado del módulo */}
-      <div className="view-header" style={{ marginBottom: '18px' }}>
-        <div className="section-heading">
-          <Wallet size={16} />
-          <span>Pagos a TTOO</span>
+    <div className="cal-shell">
+      {/* Encabezado editorial */}
+      <header className="cal-topbar">
+        <div>
+          <div className="cal-eyebrow">Tesorería · Obligaciones con Proveedores</div>
+          <h2 className="cal-title">
+            <Wallet size={20} color="var(--jure-orange)" />
+            Pagos a TTOO
+          </h2>
         </div>
-      </div>
+      </header>
 
-      {/* Métricas globales de pagos a proveedores */}
-      <div className="metrics-strip">
-        <div className="metric-card highlight-warning">
-          <div className="metric-label">A pagar total (todos los TTOOs) <ArrowDownCircle size={15} /></div>
-          <div className="metric-value" style={{ color: kpisPagos.totalAPagar > 0 ? 'var(--danger)' : 'var(--success)' }}>
-            {formatearMonto(kpisPagos.totalAPagar, 'USD')}
+      {/* 4 valores básicos simples (simétricos a Calendario de Cobros) */}
+      <div className="cal-kpi-strip" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+        <div className="cal-kpi-cell cal-kpi-cell--hero">
+          <div className="cal-kpi-label">
+            <span>A pagar total</span>
+            <ArrowDownCircle size={14} />
           </div>
-          <div className="metric-sub">
-            {kpisPagos.pendientesCount} obligación(es) pendiente(s)
+          <div className="cal-kpi-value">{formatearMonto(kpisPagos.totalAPagar, 'USD')}</div>
+          <div className="cal-kpi-sub">
+            {kpisPagos.pendientesCount} pendiente(s)
             {kpisPagos.vencido > 0 && ` · vencido ${formatearMonto(kpisPagos.vencido, 'USD')}`}
           </div>
         </div>
-        <div className="metric-card highlight-profit">
-          <div className="metric-label"><CheckCircle2 size={15} /> Pagado</div>
-          <div className="metric-value" style={{ color: 'var(--success)' }}>
+        <div className="cal-kpi-cell">
+          <div className="cal-kpi-label">
+            <span>Pagado</span>
+            <CheckCircle2 size={14} color="var(--success)" />
+          </div>
+          <div className="cal-kpi-value" style={{ color: 'var(--success)' }}>
             {formatearMonto(kpisPagos.pagadoTotal, 'USD')}
           </div>
-          <div className="metric-sub">Pagos realizados a proveedores</div>
+          <div className="cal-kpi-sub">Egresos registrados · TTOO</div>
         </div>
-        <div className="metric-card">
-          <div className="metric-label">En el día (hoy)</div>
-          <div className="metric-value">{formatearMonto(kpisPagos.hoy, 'USD')}</div>
-          <div className="metric-sub">{formatFechaLarga(hoy)}</div>
+        <div className="cal-kpi-cell">
+          <div className="cal-kpi-label">Hoy</div>
+          <div className="cal-kpi-value">{formatearMonto(kpisPagos.hoy, 'USD')}</div>
+          <div className="cal-kpi-sub">{formatFechaLarga(hoy)}</div>
         </div>
-        <div className="metric-card">
-          <div className="metric-label">En la semana (7 días)</div>
-          <div className="metric-value">{formatearMonto(kpisPagos.semana, 'USD')}</div>
-          <div className="metric-sub">Próximos 7 días</div>
-        </div>
-        <div className="metric-card">
-          <div className="metric-label">En la quincena (15 días)</div>
-          <div className="metric-value">{formatearMonto(kpisPagos.quincena, 'USD')}</div>
-          <div className="metric-sub">Próximos 15 días</div>
-        </div>
-        <div className="metric-card">
-          <div className="metric-label">En el mes (30 días)</div>
-          <div className="metric-value">{formatearMonto(kpisPagos.mes, 'USD')}</div>
-          <div className="metric-sub">Próximos 30 días</div>
+        <div className="cal-kpi-cell">
+          <div className="cal-kpi-label">Próximos 30 días</div>
+          <div className="cal-kpi-value" style={{ color: 'var(--primary)' }}>{formatearMonto(kpisPagos.mes, 'USD')}</div>
+          <div className="cal-kpi-sub">Vencimientos cercanos</div>
         </div>
       </div>
 
-      {/* Saldo pendiente por cada proveedor (clic para filtrar e ir a su próx. vencimiento) */}
-      {kpisPagos.deudaPorProveedor.length > 0 && (
-        <div className="card" style={{ marginBottom: '16px', padding: '12px 14px' }}>
-          <div style={{ fontSize: '0.74rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '8px' }}>
-            Deuda pendiente por proveedor (clic para filtrar y ver su próximo vencimiento)
+      {/* Toolbar limpia: filtro Ambos / Vencidos / En plazo + buscador */}
+      <div className="cal-toolbar">
+        <div className="cal-toolbar-head">
+          <div>
+            <h3 className="cal-toolbar-title">
+              <Search size={15} color="var(--primary)" />
+              Organizar agenda de pagos a TTOO
+            </h3>
+            <p className="cal-toolbar-sub">
+              {diaSeleccionado
+                ? `Mostrando pagos del ${formatFechaLarga(diaSeleccionado)}`
+                : 'Hacé clic en un día del calendario para ver su composición o buscá por proveedor, cliente o ticket.'}
+            </p>
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-            {kpisPagos.deudaPorProveedor.map((pv) => {
-              const activo = filtroProveedor === pv.proveedor;
-              return (
-                <button
-                  key={pv.proveedor}
-                  type="button"
-                  className={`btn btn-sm ${activo ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => {
-                    if (activo) {
-                      setFiltroProveedor('todos');
-                    } else {
-                      setFiltroProveedor(pv.proveedor);
-                      if (pv.proximoVto) {
-                        setMes(mesDeISO(pv.proximoVto));
-                        setDiaSeleccionado(pv.proximoVto);
-                      }
-                    }
-                  }}
-                >
-                  <Building2 size={13} />
-                  <span>{pv.proveedor}:</span>
-                  <strong className="mono">{formatearMonto(pv.saldo, 'USD')}</strong>
-                </button>
-              );
-            })}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', flex: '1 1 320px', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'inline-flex', gap: '4px', background: 'var(--bg-muted, #f1f5f9)', padding: '3px', borderRadius: '8px' }}>
+              {[
+                { id: 'ambos', label: 'Ambos' },
+                { id: 'vencidas', label: `Vencidos (${itemsVencidos.length})` },
+                { id: 'en_plazo', label: 'En plazo' }
+              ].map((op) => {
+                const activo = filtroSituacion === op.id;
+                const esVenc = op.id === 'vencidas';
+                return (
+                  <button
+                    key={op.id}
+                    type="button"
+                    className={`btn btn-sm ${activo ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{
+                      border: 'none',
+                      ...(activo && esVenc ? { background: '#dc2626', color: '#fff' } : {}),
+                      ...(!activo && esVenc && itemsVencidos.length > 0 ? { color: '#dc2626' } : {})
+                    }}
+                    onClick={() => setFiltroSituacion(op.id)}
+                  >
+                    {op.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="bil-search" style={{ maxWidth: '260px' }}>
+              <Search size={14} />
+              <input
+                className="input-field"
+                type="text"
+                placeholder="Buscar proveedor, cliente o ticket..."
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && proximoPagoCoincidente) {
+                    irAProximoPago(proximoPagoCoincidente);
+                  }
+                }}
+              />
+            </div>
+            {proximoPagoCoincidente && (busqueda.trim() || filtroProveedor !== 'todos') && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => irAProximoPago(proximoPagoCoincidente)}
+              >
+                <CalendarClock size={14} /> Ir a próx. pago ({formatFechaLarga(proximoPagoCoincidente.fechaVencimiento)})
+              </button>
+            )}
+            {diaSeleccionado && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDiaSeleccionado(null)}
+              >
+                Ver todos los días ×
+              </button>
+            )}
+            {hayFiltrosActivos && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={limpiarFiltros}>
+                Limpiar
+              </button>
+            )}
           </div>
         </div>
-      )}
+      </div>
 
-      {/* Filtros de agenda de pagos a TTOO */}
-      <div className="card" style={{ marginBottom: '16px' }}>
-            <div className="card-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
-              <div className="card-title-group">
-                <div className="card-icon"><Filter size={18} /></div>
-                <div>
-                  <h3 className="card-title">Organizar agenda de pagos a TTOO</h3>
-                  <p className="card-subtitle">
-                    {gruposListaCalendario.reduce((s, g) => s + g.cantidad, 0)} obligación(es)
-                    {diaSeleccionado ? ` · Día ${formatFechaLarga(diaSeleccionado)}` : ''}
-                  </p>
-                </div>
-              </div>
-              {hayFiltrosActivos && (
-                <button className="btn btn-secondary btn-sm" onClick={limpiarFiltros}>
-                  Limpiar filtros
-                </button>
-              )}
-            </div>
+      <div className="cal-layout">
+        <div className="cal-surface" style={{ padding: '1rem', alignSelf: 'start' }}>
+          <CalendarioMensual
+            mes={mes}
+            onCambiarMes={cambiarMes}
+            eventos={eventos}
+            diaSeleccionado={diaSeleccionado}
+            onSeleccionarDia={(d) => setDiaSeleccionado((prev) => (prev === d ? null : d))}
+            moneda={monedaCalendario}
+            resumenVencidoHoy={filtroSituacion === 'en_plazo' ? [] : resumenVencidoHoy}
+          />
+        </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Período:</span>
-                {[
-                  { value: 'todos', label: 'Todos' },
-                  { value: 'semana', label: 'Esta semana' },
-                  { value: 'mes', label: 'Este mes' }
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={`btn btn-sm ${rangoPeriodo === opt.value ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => setRangoPeriodo(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Estado:</span>
-                {[
-                  { value: 'todos', label: 'Todos' },
-                  { value: 'pendiente', label: 'Pendiente' },
-                  { value: 'parcial', label: 'Parcial' },
-                  { value: 'vencido', label: 'Vencido' },
-                  { value: 'pagado', label: 'Pagado' }
-                ].map((est) => (
-                  <button
-                    key={est.value}
-                    type="button"
-                    className={`btn btn-sm ${filtroEstado === est.value ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => setFiltroEstado(est.value)}
-                  >
-                    {est.label}
-                  </button>
-                ))}
-              </div>
-              {diaSeleccionado && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ background: 'rgba(13, 148, 136, 0.14)', color: '#0f766e', border: '1px solid rgba(13, 148, 136, 0.3)' }}
-                  onClick={() => setDiaSeleccionado(null)}
-                >
-                  Día: {formatFechaLarga(diaSeleccionado)} ×
-                </button>
-              )}
-            </div>
+        {(() => {
+          const verVencidos = filtroSituacion !== 'en_plazo' && itemsVencidos.length > 0;
+          const verNormal = filtroSituacion !== 'vencidas' && gruposEnPlazo.length > 0;
+          const cantNormalPend = itemsDiaNormal.filter((it) => !it.pagadoBool).length;
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', alignItems: 'end' }}>
-              <div>
-                <label className="form-label"><Search size={12} /> Buscar ticket, proveedor, cliente o servicio</label>
-                <input
-                  className="input-field"
-                  type="text"
-                  placeholder="Ej: TK-2026, Aero, Cancún... (Enter va a próx. pago)"
-                  value={busqueda}
-                  onChange={(e) => setBusqueda(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && proximoPagoCoincidente) {
-                      irAProximoPago(proximoPagoCoincidente);
-                    }
-                  }}
-                />
-              </div>
-              <div>
-                <label className="form-label">Proveedor</label>
-                <select
-                  className="select-field"
-                  value={filtroProveedor}
-                  onChange={(e) => {
-                    const prov = e.target.value;
-                    setFiltroProveedor(prov);
-                    if (prov !== 'todos') {
-                      const prox = agenda
-                        .filter((p) => p.proveedor === prov && p.estado !== 'Pagado' && (Number(p.saldo) || 0) > 0.005 && p.fechaVencimiento)
-                        .sort((a, b) => a.fechaVencimiento.localeCompare(b.fechaVencimiento))[0];
-                      if (prox) irAProximoPago(prox);
-                    }
-                  }}
-                >
-                  <option value="todos">Todos los proveedores</option>
-                  {proveedores.map((p) => <option key={p} value={p}>{p}</option>)}
-                </select>
-              </div>
-              {proximoPagoCoincidente && (
-                <div>
-                  <button type="button" className="btn btn-primary btn-sm" style={{ width: '100%' }} onClick={() => irAProximoPago(proximoPagoCoincidente)}>
-                    <CalendarClock size={14} /> Ir a próx. pago ({formatFechaLarga(proximoPagoCoincidente.fechaVencimiento)})
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+          const formatListaMonedas = (entries, fallbackMon = 'USD') => {
+            if (!entries || entries.length === 0) return formatearMonto(0, fallbackMon);
+            return entries.map(([mon, val]) => formatearMonto(val, mon)).join(' · ');
+          };
 
-      {pagosVencidosSinPagar.length > 0 && (
-        <div
-          style={{
-            marginBottom: '18px',
-            padding: '12px 14px',
-            borderRadius: '10px',
-            border: '1px solid rgba(220, 38, 38, 0.28)',
-            background: 'rgba(254, 242, 242, 0.7)'
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <AlertTriangle size={18} color="#dc2626" />
-              <div>
-                <strong style={{ color: '#991b1b' }}>
-                  Pagos a proveedores vencidos sin pagar ({pagosVencidosSinPagar.length})
-                </strong>
-                <div style={{ fontSize: '0.8rem', color: '#7f1d1d' }}>
-                  Obligaciones cuya fecha de pago ya pasó (feriado, fin de semana o atraso). Arrastralas al día de hoy para no perderlas.
-                </div>
-              </div>
-            </div>
-            <button className="btn btn-primary btn-sm" onClick={trasladarTodosVencidosAHoy}>
-              <ArrowRight size={14} /> Trasladar todos a hoy
-            </button>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {pagosVencidosSinPagar.map((p) => (
+          const renderFilaPago = (p) => {
+            const pagado = p.pagadoBool;
+            const vencido = p.esVencido;
+            const cobroCli = p.cotizacionId ? cobrosPorCotizacion.get(p.cotizacionId) : null;
+            return (
               <div
                 key={p.clave}
-                style={{
-                  background: '#ffffff',
-                  border: '1px solid rgba(220, 38, 38, 0.18)',
-                  borderRadius: '8px',
-                  padding: '8px 12px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '10px',
-                  flexWrap: 'wrap'
-                }}
+                className="bil-row"
+                style={{ gridTemplateColumns: 'auto minmax(0, 1fr) auto', padding: '0.85rem 1.15rem' }}
               >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div className={`bil-row-icon ${pagado ? 'bil-row-icon--in' : vencido ? 'bil-row-icon--out' : 'bil-row-icon--tx'}`}>
+                  <Building2 size={16} />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <div className="bil-row-title">
                     <strong>{p.proveedor || 'Sin proveedor'}</strong>
-                    <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                      {p.concepto} · {p.cotizacionId ? (
-                        <button className="jf-link" onClick={() => onAbrirFicha?.(p.cotizacionId, 'pagos')}>
-                          {p.cliente}
-                        </button>
-                      ) : p.cliente}
-                    </span>
+                    {p.ticketLabel && (
+                      <button
+                        type="button"
+                        className="badge badge-neutral mono jf-link"
+                        onClick={() => p.cotizacionId && onAbrirFicha?.(p.cotizacionId, 'pagos')}
+                        title="Ver ficha del viaje"
+                      >
+                        {p.ticketLabel}
+                      </button>
+                    )}
+                    {pagado ? (
+                      <span className="badge badge-success">Pagado</span>
+                    ) : vencido ? (
+                      <span className="badge badge-danger">
+                        Vencido{p.diasAtraso > 0 ? ` · ${p.diasAtraso} d` : ''}
+                      </span>
+                    ) : p.fecha === hoy ? (
+                      <span className="badge badge-warning">Vence hoy</span>
+                    ) : (
+                      <span className="badge badge-info">En plazo</span>
+                    )}
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: '#b91c1c', marginTop: '2px' }}>
-                    Vencía el {p.fechaVencimiento.split('-').reverse().join('/')}
-                    {p.fechaVencimientoOriginal && p.fechaVencimientoOriginal !== p.fechaVencimiento && (
-                      <span style={{ color: 'var(--text-muted)', marginLeft: '6px' }}>
-                        (original {p.fechaVencimientoOriginal.split('-').reverse().join('/')})
+                  <div className="bil-row-meta">
+                    <strong>{p.seccionLabel || p.concepto || 'Servicio'}</strong>
+                    {p.cliente && (
+                      <span>
+                        {' · '}
+                        {p.cotizacionId ? (
+                          <button className="jf-link" onClick={() => onAbrirFicha?.(p.cotizacionId, 'pagos')}>
+                            {p.cliente}
+                          </button>
+                        ) : p.cliente}
+                      </span>
+                    )}
+                    {p.destino && <span>· {p.destino}</span>}
+                    {p.rangoBSPCorto && <span>· Liq. {p.rangoBSPCorto}</span>}
+                    {vencido && p.fecha && (
+                      <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                        · Vencía el {p.fecha.split('-').reverse().join('/')}
+                      </span>
+                    )}
+                    {!pagado && cobroCli && cobroCli.saldo > 0.005 && (
+                      <span style={{ color: '#b45309' }}>
+                        · Cliente debe {formatearMonto(cobroCli.saldo, p.moneda)}
                       </span>
                     )}
                   </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <strong className="mono" style={{ color: '#991b1b' }}>{formatearMonto(p.saldo, p.moneda)}</strong>
-                  <button className="btn btn-primary btn-sm" onClick={() => setPagoActivo(p)}>
-                    Marcar como pagado
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => trasladarPagoAFecha(p, hoy, 'Trasladado a hoy por vencimiento')}
-                  >
-                    <ArrowRight size={13} /> Trasladar a hoy
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      const key = `venc-${p.clave}`;
-                      setReprogramandoClave(reprogramandoClave === key ? null : key);
-                      setFechaReprogramacion(hoy);
-                    }}
-                  >
-                    Otra fecha
-                  </button>
-                </div>
-                {reprogramandoClave === `venc-${p.clave}` && (
-                  <div style={{ width: '100%', display: 'flex', gap: '6px', alignItems: 'center', marginTop: '4px' }}>
-                    <input
-                      type="date"
-                      className="input-field"
-                      style={{ width: 'auto', padding: '4px 8px', fontSize: '0.82rem' }}
-                      value={fechaReprogramacion}
-                      onChange={(e) => setFechaReprogramacion(e.target.value)}
-                    />
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => trasladarPagoAFecha(p, fechaReprogramacion, 'Reprogramado desde vencimientos')}
-                    >
-                      Mover a fecha
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
-      {/* Resumen numérico del día seleccionado + relación con cobros de clientes */}
-      <div
-            className="card"
-            style={{
-              marginBottom: '16px',
-              padding: '12px 16px',
-              background: diaSeleccionado ? 'rgba(13, 148, 136, 0.05)' : undefined,
-              borderColor: diaSeleccionado ? 'rgba(13, 148, 136, 0.35)' : undefined
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
-              <div>
-                <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: '#0f766e' }}>
-                  {diaSeleccionado ? `Resumen de pagos · ${formatFechaLarga(diaSeleccionado)}` : `Resumen de pagos de hoy · ${formatFechaLarga(hoy)}`}
-                </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  {diaSeleccionado
-                    ? `${resumenDia.cantidad} obligación(es) con proveedores en la fecha elegida`
-                    : 'Hacé clic en cualquier día del calendario semáforo para ver su detalle y clientes a cobrar'}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Total programado</div>
-                  <strong className="mono" style={{ fontSize: '1rem' }}>{formatearMonto(resumenDia.totalProgramado, 'USD')}</strong>
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Ya pagado</div>
-                  <strong className="mono" style={{ fontSize: '1rem', color: 'var(--success)' }}>{formatearMonto(resumenDia.pagado, 'USD')}</strong>
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>A pagar ese día</div>
-                  <strong className="mono" style={{ fontSize: '1.08rem', color: resumenDia.aPagar > 0 ? 'var(--danger)' : 'var(--success)' }}>
-                    {formatearMonto(resumenDia.aPagar, 'USD')}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <strong
+                    className="bil-row-amount"
+                    style={{ color: pagado ? '#059669' : vencido ? '#dc2626' : 'var(--jure-navy)', marginRight: '4px' }}
+                  >
+                    {formatearMonto(pagado ? p.montoTotal : p.saldoPendiente, p.moneda)}
                   </strong>
+                  {!pagado && (
+                    <button className="btn btn-primary btn-sm" onClick={() => setPagoActivo(p)}>
+                      <CreditCard size={13} /> Marcar como pagado
+                    </button>
+                  )}
                 </div>
               </div>
-            </div>
+            );
+          };
 
-            {/* Relación directa: qué clientes hay que cobrar para fondear los pagos a proveedores de este día */}
-            {resumenDia.cantidad > 0 && (
-              <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
-                {resumenDia.clientesACobrar.length === 0 ? (
-                  <div style={{ fontSize: '0.8rem', color: 'var(--success)', fontWeight: 600 }}>
-                    Clientes vinculados a los pagos de este día: todos saldados al 100%.
+          return (
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {/* 3 sumatorias: Vto. normal + Vencidos + Sumatoria general */}
+              <div className="cal-kpi-strip" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginBottom: 0 }}>
+                <div className="cal-kpi-cell">
+                  <div className="cal-kpi-label">
+                    <span>{diaSeleccionado ? `Vto. normal (${formatFechaLarga(diaSeleccionado)})` : 'En plazo (Vto. normal)'}</span>
                   </div>
-                ) : (
-                  <div>
-                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#b45309', marginBottom: '6px' }}>
-                      Clientes a cobrar relacionados con lo que vence el {formatFechaLarga(fechaResumenDia)}:
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                      {resumenDia.clientesACobrar.map((cli) => (
-                        <div
-                          key={cli.cotizacionId}
-                          style={{
-                            fontSize: '0.78rem',
-                            padding: '5px 10px',
-                            borderRadius: '8px',
-                            background: 'rgba(245, 158, 11, 0.1)',
-                            border: '1px solid rgba(245, 158, 11, 0.3)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            flexWrap: 'wrap'
-                          }}
-                        >
-                          {cli.codigoTicket && <span className="badge badge-neutral mono">{cli.codigoTicket}</span>}
-                          <button className="jf-link" onClick={() => onAbrirFicha?.(cli.cotizacionId, 'cobros')}>
-                            {cli.cliente}
-                          </button>
-                          <span>debe</span>
-                          <strong className="mono" style={{ color: '#b91c1c' }}>{formatearMonto(cli.saldoCliente, 'USD')}</strong>
-                          {cli.proximaCuota?.fecha && (
-                            <span style={{ color: 'var(--text-muted)' }}>
-                              ({cli.proximaCuota.concepto} · vto {cli.proximaCuota.fecha.split('-').reverse().join('/')})
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
+                  <div className="cal-kpi-value" style={{ color: 'var(--jure-navy)', fontSize: '1.15rem' }}>
+                    {formatListaMonedas(totalesNormalMoneda)}
                   </div>
-                )}
+                  <div className="cal-kpi-sub">{cantNormalPend} obligación(es) pendiente(s)</div>
+                </div>
+                <div className="cal-kpi-cell">
+                  <div className="cal-kpi-label">
+                    <span>Vencidos (Deuda atrasada)</span>
+                    {itemsVencidos.length > 0 && <AlertTriangle size={14} color="#dc2626" />}
+                  </div>
+                  <div className="cal-kpi-value" style={{ color: itemsVencidos.length > 0 ? '#dc2626' : 'var(--text-muted)', fontSize: '1.15rem' }}>
+                    {formatListaMonedas(totalesVencidosMoneda)}
+                  </div>
+                  <div className="cal-kpi-sub">{itemsVencidos.length} obligación(es) vencida(s)</div>
+                </div>
+                <div className="cal-kpi-cell cal-kpi-cell--hero">
+                  <div className="cal-kpi-label">
+                    <span>Sumatoria general</span>
+                  </div>
+                  <div className="cal-kpi-value" style={{ fontSize: '1.15rem' }}>
+                    {formatListaMonedas(totalesGeneralMoneda)}
+                  </div>
+                  <div className="cal-kpi-sub">Vto. normal + vencidos</div>
+                </div>
               </div>
-            )}
-          </div>
 
-          <div className="cal-layout" style={{ marginBottom: '18px' }}>
-            <div className="card">
-              <CalendarioMensual
-                mes={mes}
-                onCambiarMes={cambiarMes}
-                eventos={eventos}
-                diaSeleccionado={diaSeleccionado}
-                onSeleccionarDia={(d) => setDiaSeleccionado((prev) => (prev === d ? null : d))}
-                moneda={monedaCalendario}
-              />
-            </div>
-
-            <div style={{ minWidth: 0 }}>
-              {gruposListaCalendario.length === 0 ? (
-                <div className="card">
+              {!verVencidos && !verNormal ? (
+                <div className="cal-surface">
                   <div className="empty-state">
                     <div className="empty-state-icon"><Wallet size={24} /></div>
                     <h3>
-                      {diaSeleccionado
-                        ? `Sin pagos a proveedores para el ${formatFechaLarga(diaSeleccionado)}`
-                        : 'Sin pagos en este período'}
+                      {filtroSituacion === 'vencidas'
+                        ? 'Sin obligaciones vencidas'
+                        : diaSeleccionado
+                          ? `Sin pagos en plazo para el ${formatFechaLarga(diaSeleccionado)}`
+                          : 'Sin pagos pendientes a proveedores'}
                     </h3>
                     <p>
-                      {diaSeleccionado
-                        ? 'Hacé clic en otro día del calendario o volvé a ver toda la agenda.'
-                        : 'Probá cambiando el período o quitando algún filtro.'}
+                      {filtroSituacion === 'vencidas'
+                        ? 'Todos los pagos a proveedores están al día.'
+                        : diaSeleccionado
+                          ? 'Hacé clic en otro día del calendario o cambiá el filtro.'
+                          : 'No hay obligaciones registradas para el filtro actual.'}
                     </p>
-                    {diaSeleccionado && (
-                      <button className="btn btn-secondary btn-sm" style={{ marginTop: '10px' }} onClick={() => setDiaSeleccionado(null)}>
-                        Ver todos los días
+                    {hayFiltrosActivos && (
+                      <button className="btn btn-secondary btn-sm" style={{ marginTop: '10px' }} onClick={limpiarFiltros}>
+                        Limpiar filtros
                       </button>
                     )}
                   </div>
                 </div>
               ) : (
-                gruposListaCalendario.map((grupo) => (
-                  <div className="card" key={grupo.fecha} style={{ marginBottom: '14px' }}>
-                    <div className="card-header">
-                      <div className="card-title-group">
-                        <div className="card-icon"><CalendarClock size={18} /></div>
-                        <div>
-                          <h3 className="card-title">
-                            {grupo.fecha === 'sin-fecha' ? 'Sin fecha de vencimiento' : formatFechaLarga(grupo.fecha)}
-                          </h3>
-                          <p className="card-subtitle">
-                            {grupo.cantidad} obligación(es) · a pagar {formatearMonto(grupo.saldo, 'USD')}
-                          </p>
+                <>
+                  {/* SECCIÓN 1: Obligaciones con vencimiento vencido */}
+                  {verVencidos && (
+                    <div className="cal-day-group" style={{ borderColor: 'rgba(220, 38, 38, 0.35)' }}>
+                      <div className="cal-day-header" style={{ background: 'rgba(220, 38, 38, 0.05)' }}>
+                        <div className="card-title-group">
+                          <div className="card-icon" style={{ background: '#dc2626', color: '#fff' }}><AlertTriangle size={16} /></div>
+                          <div>
+                            <h3 className="card-title" style={{ margin: 0, fontSize: '0.96rem', color: '#991b1b' }}>
+                              Proveedores con vencimiento vencido
+                            </h3>
+                            <p className="card-subtitle" style={{ margin: 0 }}>
+                              {itemsVencidos.length} obligación(es) impagas de días anteriores · subtotal:{' '}
+                              <strong className="mono" style={{ color: '#dc2626' }}>
+                                {formatListaMonedas(totalesVencidosMoneda)}
+                              </strong>
+                            </p>
+                          </div>
                         </div>
                       </div>
+                      <div className="bil-list">
+                        {itemsVencidos.map(renderFilaPago)}
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                      {grupo.items.map((p) => {
-                        const pagado = p.estado === 'Pagado' || (Number(p.saldo) || 0) <= 0.005;
-                        const vencido = !pagado && Boolean(p.fechaVencimiento && p.fechaVencimiento < hoy);
-                        const cobroCli = p.cotizacionId ? cobrosPorCotizacion.get(p.cotizacionId) : null;
-                        const etiqueta = etiquetaEstado(p, hoy);
-                        return (
-                          <div key={p.clave} className="row-soft" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            {/* Fila 1: Ticket + Proveedor + Estado + Botón Pagar siempre visible */}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', flexWrap: 'wrap' }}>
-                              <div style={{ minWidth: 0, flex: '1 1 200px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                  {(p.codigoTicket || p.cotizacionId) && (
-                                    <span className="badge badge-neutral mono" style={{ fontSize: '0.72rem' }}>
-                                      {p.codigoTicket || String(p.cotizacionId).replace(/^COT-/, 'TK-')}
-                                    </span>
-                                  )}
-                                  <strong>{p.proveedor || 'Sin proveedor'}</strong>
-                                  {p.reprogramado && (
-                                    <span className="badge badge-warning" style={{ fontSize: '0.7rem' }}>Trasladado</span>
-                                  )}
-                                </div>
-                                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                  {p.concepto} · {p.cotizacionId ? (
-                                    <button className="jf-link" onClick={() => onAbrirFicha?.(p.cotizacionId, 'pagos')}>
-                                      {p.cliente}
-                                    </button>
-                                  ) : p.cliente}
-                                </div>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                                <span className={`badge ${etiqueta.badge}`}>{etiqueta.texto}</span>
-                                {!pagado && (
-                                  <button className="btn btn-primary btn-sm" onClick={() => setPagoActivo(p)}>
-                                    <CreditCard size={13} /> Marcar como pagado
-                                  </button>
-                                )}
-                              </div>
-                            </div>
+                  )}
 
-                            {/* Fila 2: Monto a pagar hoy + Relación con cobro del cliente */}
-                            <div
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: '8px',
-                                flexWrap: 'wrap',
-                                padding: '8px 10px',
-                                borderRadius: '8px',
-                                background: pagado
-                                  ? 'rgba(16, 185, 129, 0.08)'
-                                  : vencido
-                                    ? 'rgba(220, 38, 38, 0.06)'
-                                    : 'rgba(13, 148, 136, 0.06)',
-                                border: '1px solid var(--border)'
-                              }}
-                            >
-                              <div style={{ fontSize: '0.78rem' }}>
-                                {cobroCli ? (
-                                  cobroCli.saldo <= 0.005 ? (
-                                    <span style={{ color: 'var(--success)', fontWeight: 600 }}>
-                                      Cobro cliente: Saldado al 100%
-                                    </span>
-                                  ) : (
-                                    <span style={{ color: '#b45309' }}>
-                                      Cobro cliente pendiente: <strong className="mono">{formatearMonto(cobroCli.saldo, 'USD')}</strong>
-                                      {cobroCli.proximaCuota?.fecha && (
-                                        <span style={{ color: 'var(--text-muted)' }}>
-                                          {' '}({cobroCli.proximaCuota.concepto} · vto {cobroCli.proximaCuota.fecha.split('-').reverse().join('/')})
-                                        </span>
-                                      )}
-                                    </span>
-                                  )
-                                ) : (
-                                  <span style={{ color: 'var(--text-muted)' }}>Obligación manual / sin cliente vinculado</span>
-                                )}
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                                  {pagado ? 'Pagado:' : 'A pagar TTOO:'}
-                                </span>
-                                <strong className="mono" style={{ fontSize: '0.95rem', color: pagado ? 'var(--success)' : vencido ? '#b91c1c' : 'var(--text-main)' }}>
-                                  {formatearMonto(pagado ? p.montoTotal : p.saldo, p.moneda)}
+                  {/* SECCIÓN 2: Vencimientos normales (En plazo) */}
+                  {verNormal && gruposEnPlazo.map((grupo) => {
+                    const totalesDiaMap = new Map();
+                    grupo.items.forEach((it) => {
+                      if (it.pagadoBool) return;
+                      const mon = it.moneda || 'USD';
+                      totalesDiaMap.set(mon, (totalesDiaMap.get(mon) || 0) + (Number(it.saldoPendiente) || 0));
+                    });
+                    const totalesDiaMoneda = Array.from(totalesDiaMap.entries());
+
+                    return (
+                      <div className="cal-day-group" key={grupo.fecha}>
+                        <div className="cal-day-header">
+                          <div className="card-title-group">
+                            <div className="card-icon" style={{ background: 'var(--jure-navy)', color: '#fff' }}><CalendarClock size={16} /></div>
+                            <div>
+                              <h3 className="card-title" style={{ margin: 0, fontSize: '0.96rem' }}>
+                                {grupo.fecha === 'sin-fecha' ? 'Sin fecha de vencimiento' : `Vto. normal · ${formatFechaLarga(grupo.fecha)}`}
+                              </h3>
+                              <p className="card-subtitle" style={{ margin: 0 }}>
+                                {grupo.items.length} obligación(es) · a pagar:{' '}
+                                <strong className="mono" style={{ color: 'var(--jure-navy)' }}>
+                                  {formatListaMonedas(totalesDiaMoneda)}
                                 </strong>
-                                {vencido && (
-                                  <button
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => trasladarPagoAFecha(p, hoy, 'Trasladado a hoy desde agenda')}
-                                  >
-                                    <ArrowRight size={12} /> A hoy
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Fila 3: Resumen económico TTOO */}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                              <span>Total TTOO: <strong className="mono" style={{ color: 'var(--text-secondary)' }}>{formatearMonto(p.montoTotal, p.moneda)}</strong></span>
-                              <span>Pagado: <strong className="mono" style={{ color: 'var(--success)' }}>{formatearMonto(p.pagado, p.moneda)}</strong></span>
-                              <span>Falta pagar: <strong className="mono" style={{ color: p.saldo > 0 ? 'var(--danger)' : 'var(--success)' }}>{formatearMonto(Math.max(p.saldo, 0), p.moneda)}</strong></span>
+                              </p>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))
+                        </div>
+                        <div className="bil-list">
+                          {grupo.items.map(renderFilaPago)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
               )}
             </div>
-          </div>
+          );
+        })()}
+      </div>
 
       {liquidacionActiva && (
         <RegistrarPagoLiquidacionModal
@@ -1336,6 +1268,7 @@ export default function CalendarioPagosView({
       {pagoActivo && (
         <RegistrarPagoModal
           pago={pagoActivo}
+          cajas={cajas}
           onClose={() => setPagoActivo(null)}
           onRegistrarPago={onRegistrarPago}
         />

@@ -24,13 +24,18 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   Image as ImageIcon,
-  File as FileIcon
+  File as FileIcon,
+  Calendar,
+  Scale,
+  History
 } from 'lucide-react';
 import './ficha.css';
 import QuotePreviewModal from '../Cotizador/QuotePreviewModal';
 import RegistrarCobroModal from '../Cobranzas/RegistrarCobroModal';
 import RegistrarPagoLiquidacionModal from '../Common/RegistrarPagoLiquidacionModal';
 import ConfirmDialog from '../Common/ConfirmDialog';
+import { calcularAdelantosYRecuperaciones } from '../../services/cajaService';
+import { planDeVenta, recalcularCuotas, aplicacionesDesdePagos } from '../../services/planCobroService';
 import {
   normalizarServicios,
   generarDescripcionItinerario,
@@ -56,16 +61,19 @@ import {
   imputarPagosPorViaje
 } from '../../services/cobroService';
 import { getFilesForClient, uploadFileToTargetFolder, TARGET_DRIVE_URL } from '../../services/driveService';
+import EstadoCuentaModal from '../Clientes/EstadoCuentaModal';
+import { imprimirReciboCobro } from '../../services/reciboPrintService';
 
 const ESTADOS = ['Borrador', 'Enviada', 'Aceptada', 'Pagada', 'Vencida'];
 
 const TABS = [
   { id: 'datos', label: 'Datos', Icono: FileText },
+  { id: 'plan', label: 'Plan de cobro', Icono: Calendar },
   { id: 'cobros', label: 'Cobros', Icono: Wallet },
   { id: 'pagos', label: 'Pagos a proveedores', Icono: CreditCard },
-  { id: 'comparacion', label: 'Comparación', Icono: Building2 },
-  { id: 'documentos', label: 'Documentos', Icono: FolderOpen },
-  { id: 'resumen', label: 'Resumen interno', Icono: Printer }
+  { id: 'financiamiento', label: 'Financiamiento agencia', Icono: Scale },
+  { id: 'historial_fin', label: 'Historial financiero', Icono: History },
+  { id: 'documentos', label: 'Documentos', Icono: FolderOpen }
 ];
 
 const ICONO_TIPO = {
@@ -102,6 +110,8 @@ export default function FichaViaje({
   configMensual = [],
   pagosTTOO = [],
   pagosClientes = [],
+  planesCobro = [],
+  cajas = [],
   onRegistrarCobrosClientesLote,
   onRegistrarPagosLote,
   onGuardarCotizacion,
@@ -110,7 +120,7 @@ export default function FichaViaje({
   const [tab, setTab] = useState(tabInicial);
   const [modalCobro, setModalCobro] = useState(false);
   const [liquidacionActiva, setLiquidacionActiva] = useState(null);
-  const [mostrarResumen, setMostrarResumen] = useState(false);
+  const [mostrarEstadoCuenta, setMostrarEstadoCuenta] = useState(false);
   const [confirmarPagada, setConfirmarPagada] = useState(false);
   const [, setRevisionDrive] = useState(0);
   const fileInputRef = useRef(null);
@@ -120,6 +130,77 @@ export default function FichaViaje({
     () => normalizarServicios(quote?.servicios, { pax: quote?.pax }).filter((i) => i.activo),
     [quote]
   );
+
+  const cuotasPlan = useMemo(() => {
+    const plan = planDeVenta(planesCobro, quote?.id);
+    if (!plan || !Array.isArray(plan.cuotas)) return [];
+    const apps = aplicacionesDesdePagos(pagosClientes, quote?.id);
+    return recalcularCuotas(plan.cuotas, apps).filter((c) => c.estado !== 'dividida');
+  }, [planesCobro, pagosClientes, quote?.id]);
+
+  const financiamientoViaje = useMemo(
+    () =>
+      calcularAdelantosYRecuperaciones({
+        cotizacionId: quote?.id || '',
+        pagosTTOO,
+        pagosClientes,
+        cajas
+      }),
+    [quote?.id, pagosTTOO, pagosClientes, cajas]
+  );
+
+  const historialFinanciero = useMemo(() => {
+    const mapaCajas = new Map((cajas || []).map((c) => [c.id, c.nombre]));
+    const evs = [];
+    (pagosClientes || [])
+      .filter((p) => (p.ventaId || p.cotizacionId) === quote?.id)
+      .forEach((p) => {
+        evs.push({
+          id: `COB-${p.id}`,
+          fecha: p.fecha || '',
+          tipo: 'Cobro cliente',
+          badge: 'badge-success',
+          detalle: `${p.medio || 'Transferencia'}${p.cuotaConcepto ? ` · ${p.cuotaConcepto}` : ''}${p.nota ? ` · ${p.nota}` : ''}`,
+          caja: mapaCajas.get(p.cajaId) || p.cajaId || 'Caja',
+          monto: Number(p.monto) || 0,
+          moneda: p.moneda || moneda,
+          signo: '+'
+        });
+        if (Array.isArray(p.recuperacionesAdelanto)) {
+          p.recuperacionesAdelanto.forEach((rec, i) => {
+            evs.push({
+              id: `REC-${p.id}-${i}`,
+              fecha: p.fecha || '',
+              tipo: 'Recuperación de capital (analítico)',
+              badge: 'badge-info',
+              detalle: `Vinculado a cobro ${p.numeroOperacion || p.id}`,
+              caja: mapaCajas.get(p.cajaId) || p.cajaId || 'Caja',
+              monto: Number(rec.monto) || 0,
+              moneda: p.moneda || moneda,
+              signo: '•'
+            });
+          });
+        }
+      });
+
+    (pagosTTOO || [])
+      .filter((p) => p.cotizacionId === quote?.id)
+      .forEach((p) => {
+        evs.push({
+          id: `TTOO-${p.id}`,
+          fecha: p.fecha || '',
+          tipo: p.esAdelantoAgencia ? 'Pago a proveedor (Adelanto agencia)' : 'Pago a proveedor',
+          badge: p.esAdelantoAgencia ? 'badge-warning' : 'badge-danger',
+          detalle: `${p.proveedor || 'TTOO'} · ${p.concepto || ''}${p.nota ? ` · ${p.nota}` : ''}`,
+          caja: mapaCajas.get(p.cajaId) || p.cajaId || 'Caja',
+          monto: Number(p.monto) || 0,
+          moneda: p.moneda || moneda,
+          signo: '-'
+        });
+      });
+
+    return evs.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+  }, [pagosClientes, pagosTTOO, cajas, quote?.id, moneda]);
   const venta = Number(quote?.precioVentaTotalManual) > 0
     ? Number(quote.precioVentaTotalManual)
     : totalVentaItems(items);
@@ -216,10 +297,28 @@ export default function FichaViaje({
         <header className="jf-ficha-header">
           <div className="jf-ficha-top">
             <div style={{ minWidth: 0 }}>
-              <div className="jf-ficha-sub" style={{ marginBottom: 0 }}>
-                <span className="mono">{quote.id}</span>
+              <div className="jf-ficha-sub" style={{ marginBottom: 4 }}>
+                <span
+                  className="mono"
+                  style={{
+                    background: '#eff6ff',
+                    color: '#1d4ed8',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    fontSize: '0.75rem'
+                  }}
+                >
+                  {quote.codigoTicket || quote.id}
+                </span>
                 <span>·</span>
                 <span>Ficha del Viaje</span>
+                {quote.dniCliente && (
+                  <>
+                    <span>·</span>
+                    <span>DNI {quote.dniCliente}</span>
+                  </>
+                )}
               </div>
               <h2 className="jf-ficha-titulo">
                 {quote.cliente || 'Sin cliente'}
@@ -230,7 +329,11 @@ export default function FichaViaje({
                 )}
               </h2>
               <div className="jf-ficha-sub">
-                <span><CalendarDays size={13} /> {quote.fechaViajeInicio || '—'} → {quote.fechaViajeFin || '—'}</span>
+                <span>
+                  <CalendarDays size={13} />{' '}
+                  {quote.fechaViajeInicio ? formatFechaLarga(quote.fechaViajeInicio) : '—'} →{' '}
+                  {quote.fechaViajeFin ? formatFechaLarga(quote.fechaViajeFin) : '—'}
+                </span>
                 <span><Users size={13} /> {quote.pax || 1} pasajero(s)</span>
                 <span className="mono">{moneda}</span>
                 <select
@@ -248,6 +351,9 @@ export default function FichaViaje({
               </div>
             </div>
             <div className="jf-ficha-acciones">
+              <button className="btn btn-primary btn-sm" onClick={() => setMostrarEstadoCuenta(true)}>
+                <Printer size={14} /> Estado de cuenta (PDF)
+              </button>
               <button className="btn btn-secondary btn-sm" onClick={() => setTab('documentos')}>
                 <FolderOpen size={14} /> Ver documentos
               </button>
@@ -282,14 +388,17 @@ export default function FichaViaje({
               <div className="metric-sub">Precio final del paquete</div>
             </div>
             <div className="metric-card">
-              <div className="metric-label">Costo real</div>
+              <div className="metric-label">Costo neto proveedores</div>
               <div className="metric-value">{formatearMonto(costo, moneda)}</div>
-              <div className="metric-sub">Lo que se paga a proveedores</div>
+              <div className="metric-sub">Total a pagar a TTOOs</div>
             </div>
             <div className="metric-card highlight-profit">
-              <div className="metric-label"><TrendingUp size={14} /> Ganancia real</div>
+              <div className="metric-label"><TrendingUp size={14} /> Ganancia bruta</div>
               <div className="metric-value">{formatearMonto(ganancia, moneda)}</div>
-              <div className="metric-sub">Margen {margen.toFixed(1)}%</div>
+              <div className="metric-sub">
+                {costo > 0 ? `+${((ganancia / costo) * 100).toFixed(1)}% s/neto · ` : ''}
+                {margen.toFixed(1)}% s/venta
+              </div>
             </div>
             <div className={`metric-card ${Number(cobro.saldo) > 0.005 ? 'highlight-warning' : ''}`}>
               <div className="metric-label">Estado de cobro</div>
@@ -315,11 +424,19 @@ export default function FichaViaje({
                     </div>
                   </div>
                 </div>
-                <div className="card-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+                <div className="card-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+                  <div><div className="metric-label">Titular</div><div><strong>{quote.cliente || '—'}</strong>{quote.dniCliente ? ` · DNI ${quote.dniCliente}` : ''}</div></div>
                   <div><div className="metric-label">Email</div><div>{quote.emailCliente || '—'}</div></div>
                   <div><div className="metric-label">Teléfono</div><div>{quote.telefonoCliente || '—'}</div></div>
-                  <div><div className="metric-label">Cotizado el</div><div>{quote.fechaCotizacion || '—'}</div></div>
-                  <div><div className="metric-label">Moneda</div><div>{moneda}</div></div>
+                  <div>
+                    <div className="metric-label">Fechas del viaje</div>
+                    <div>
+                      {quote.fechaViajeInicio ? formatFechaLarga(quote.fechaViajeInicio) : '—'} →{' '}
+                      {quote.fechaViajeFin ? formatFechaLarga(quote.fechaViajeFin) : '—'}
+                    </div>
+                  </div>
+                  <div><div className="metric-label">Contratado el</div><div>{quote.fechaCotizacion ? formatFechaLarga(quote.fechaCotizacion) : '—'}</div></div>
+                  <div><div className="metric-label">Moneda</div><div className="mono">{moneda}</div></div>
                 </div>
               </div>
 
@@ -363,8 +480,8 @@ export default function FichaViaje({
                   <div className="card-title-group">
                     <div className="card-icon"><Plane size={18} /></div>
                     <div>
-                      <h3 className="card-title">Servicios del viaje</h3>
-                      <p className="card-subtitle">Lo que se le vendió al cliente y lo que realmente se compró</p>
+                      <h3 className="card-title">Servicios del viaje ({items.length})</h3>
+                      <p className="card-subtitle">Composición operativa, proveedores y vencimientos de pago en {moneda}</p>
                     </div>
                   </div>
                 </div>
@@ -379,56 +496,81 @@ export default function FichaViaje({
                       <thead>
                         <tr>
                           <th>Servicio</th>
-                          <th>Itinerario / detalle</th>
-                          <th style={{ textAlign: 'right' }}>Precio al cliente</th>
-                          <th>Presupuesto (proveedor base)</th>
-                          <th>Compra real</th>
-                          <th>Diferencia</th>
+                          <th>Detalle / Comentario</th>
+                          <th>Proveedor</th>
+                          <th>Vencimiento de pago</th>
+                          <th style={{ textAlign: 'right' }}>Precio neto</th>
                         </tr>
                       </thead>
                       <tbody>
                         {items.map((item) => {
                           const Icono = ICONO_TIPO[item.tipo] || Sparkles;
-                          const ahorro = ahorroArbitrajeItem(item);
-                          const detalle = item.tipo === 'aereo'
-                            ? generarDescripcionItinerario(item.tramos) || 'Sin itinerario cargado'
-                            : item.detalles || '—';
+                          const partesDetalle = [
+                            item.codigoServicio ? `Cód. ${item.codigoServicio}` : '',
+                            item.aerolinea || '',
+                            item.comentario || item.detalles || '',
+                            item.tipo === 'aereo' ? generarDescripcionItinerario(item.tramos) : ''
+                          ].filter(Boolean);
+                          const ofertaSel = (item.ofertas || []).find((o) => o.id === item.ofertaCompraId) || item.ofertas?.[0];
+                          const fechaVto = item.fechaVencimientoPago || item.vencimientoTTOO || ofertaSel?.fechaPago || '';
+                          const provNombre = proveedorCompraItem(item) || item.proveedor || item.operador || '—';
+                          const costoNeto = Number(item.precioNeto ?? item.montoTotalNeto ?? costoCompraItem(item)) || 0;
                           return (
                             <tr key={item.id}>
                               <td>
-                                <strong>{SECCION_LABEL[item.tipo] || item.tipo}</strong>
-                                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                                  <Icono size={12} style={{ verticalAlign: 'middle' }} /> {item.nombre || '—'}
+                                <strong>{item.nombre || SECCION_LABEL[item.tipo] || item.tipo}</strong>
+                                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                                  <Icono size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                                  {item.tipoServicioNombre || SECCION_LABEL[item.tipo] || item.tipo}
                                 </div>
                               </td>
-                              <td style={{ maxWidth: '260px' }}>
-                                {detalle}
+                              <td style={{ maxWidth: '300px' }}>
+                                <div>{partesDetalle.length > 0 ? partesDetalle.join(' · ') : '—'}</div>
                                 {item.fechaEmision && (
-                                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                                     Emitido el {formatFechaLarga(item.fechaEmision)}
                                   </div>
                                 )}
                               </td>
-                              <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(precioVentaItem(item), moneda)}</td>
                               <td>
-                                <div>{proveedorBasePresupuestoItem(item) || '—'}</div>
-                                <div className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                                  {formatearMonto(costoBasePresupuestoItem(item), moneda)}
-                                </div>
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '2px 9px',
+                                    borderRadius: '999px',
+                                    background: '#eff6ff',
+                                    color: '#1d4ed8',
+                                    fontWeight: 600,
+                                    fontSize: '0.78rem'
+                                  }}
+                                >
+                                  {provNombre}
+                                </span>
                               </td>
                               <td>
-                                <div><strong>{proveedorCompraItem(item) || '—'}</strong></div>
-                                <div className="mono" style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                                  {formatearMonto(costoCompraItem(item), moneda)}
-                                </div>
+                                {fechaVto ? (
+                                  <span style={{ fontWeight: 600 }}>{formatFechaLarga(fechaVto)}</span>
+                                ) : (
+                                  <span style={{ color: 'var(--text-muted)' }}>Sin fecha</span>
+                                )}
                               </td>
-                              <td style={{ color: ahorro > 0 ? 'var(--success)' : 'var(--text-muted)', fontWeight: 700 }}>
-                                {ahorro > 0 ? `Ahorrás ${formatearMonto(ahorro, moneda)}` : '—'}
+                              <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                                {formatearMonto(costoNeto, moneda)}
                               </td>
                             </tr>
                           );
                         })}
                       </tbody>
+                      <tfoot>
+                        <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                          <td colSpan={4} style={{ textAlign: 'right', color: '#475569' }}>
+                            Costo neto total ({items.length} servicios)
+                          </td>
+                          <td className="mono" style={{ textAlign: 'right', color: '#0f172a', fontSize: '0.95rem' }}>
+                            {formatearMonto(costo, moneda)}
+                          </td>
+                        </tr>
+                      </tfoot>
                     </table>
                   </div>
                 )}
@@ -506,17 +648,28 @@ export default function FichaViaje({
                   <div className="jf-table-wrap">
                     <table className="jf-table">
                       <thead>
-                        <tr><th>Fecha</th><th>Cliente</th><th>Medio</th><th>Nº de operación</th><th style={{ textAlign: 'right' }}>Monto</th><th>Nota</th></tr>
+                        <tr><th>Fecha</th><th>Cliente</th><th>Medio</th><th>Nº de operación</th><th style={{ textAlign: 'right' }}>Monto</th><th>Nota</th><th style={{ textAlign: 'right' }}>Recibo</th></tr>
                       </thead>
                       <tbody>
                         {pagosDelViaje.map((pago) => (
                           <tr key={pago.id}>
-                            <td>{pago.fecha || '—'}</td>
+                            <td>{pago.fecha ? formatFechaLarga(pago.fecha) : '—'}</td>
                             <td>{pago.cliente || '—'}</td>
                             <td>{pago.medio || '—'}</td>
                             <td className="mono">{pago.numeroOperacion || '—'}</td>
                             <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(pago.monto, pago.moneda)}</td>
                             <td>{pago.nota || '—'}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ padding: '2px 8px', fontSize: '0.74rem' }}
+                                onClick={() => imprimirReciboCobro({ pago, quote })}
+                                title="Imprimir / Reimprimir Recibo X (No válido como factura)"
+                              >
+                                <Printer size={12} /> Recibo
+                              </button>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -627,70 +780,6 @@ export default function FichaViaje({
             </div>
           )}
 
-          {/* ---------------------------- Comparación ----------------------------- */}
-          {tab === 'comparacion' && (
-            <div className="jf-ficha-seccion">
-              <p className="jf-ficha-nota" style={{ margin: 0 }}>
-                Las sabanas que cargaste y el set que armaste. Lo marcado en verde es lo que se compró.
-              </p>
-              {items.length === 0 ? (
-                <div className="card">
-                  <div className="empty-state">
-                    <h3>Sin sabanas</h3>
-                    <p>Este viaje todavía no tiene servicios cargados.</p>
-                  </div>
-                </div>
-              ) : (
-                items.map((item) => {
-                  const ofertas = Array.isArray(item.ofertas) ? item.ofertas : [];
-                  const menor = ofertas.length
-                    ? Math.min(...ofertas.map((o) => Number(o.costo) || 0))
-                    : 0;
-                  const nota = quote.notasSeleccion?.[item.tipo];
-                  return (
-                    <div className="card" key={item.id}>
-                      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        <div className="jf-ficha-seccion-titulo">
-                          {SECCION_LABEL[item.tipo] || item.tipo}
-                          {item.nombre && <span style={{ fontWeight: 500, color: 'var(--text-secondary)' }}> · {item.nombre}</span>}
-                        </div>
-                        {ofertas.map((oferta) => {
-                          const elegida = oferta.id === item.ofertaCompraId;
-                          return (
-                            <div
-                              key={oferta.id}
-                              className="row-soft"
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                gap: '10px',
-                                background: elegida ? 'var(--success-bg)' : undefined,
-                                borderColor: elegida ? 'var(--success)' : undefined
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                <strong>{oferta.proveedor || 'Sin proveedor'}</strong>
-                                {Number(oferta.costo) === menor && <span className="badge badge-info">menor precio</span>}
-                                {elegida && <span className="badge badge-success">elegido</span>}
-                                {oferta.politicaReembolso === 'No reembolsable' && (
-                                  <span className="badge badge-warning">no reembolsable</span>
-                                )}
-                              </div>
-                              <strong className="mono">
-                                {formatearMonto(oferta.costo, moneda)}
-                              </strong>
-                            </div>
-                          );
-                        })}
-                        {nota && <p className="jf-ficha-nota" style={{ margin: 0 }}>“{nota}”</p>}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-
           {/* ----------------------------- Documentos ----------------------------- */}
           {tab === 'documentos' && (
             <div className="jf-ficha-seccion">
@@ -765,25 +854,169 @@ export default function FichaViaje({
             </div>
           )}
 
-          {/* ----------------------------- Resumen -------------------------------- */}
-          {tab === 'resumen' && (
+          {/* ----------------------------- Plan de cobro -------------------------- */}
+          {tab === 'plan' && (
             <div className="jf-ficha-seccion">
               <div className="card">
-                <div className="card-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
-                  <div>
-                    <h3 className="card-title">Resumen interno de números</h3>
-                    <p className="jf-ficha-nota">
-                      Documento imprimible con lo que se le vendió al cliente, lo que costó en cada
-                      proveedor y la ganancia real. Es de uso interno, no el presupuesto del cliente.
+                <div className="card-header">
+                  <h3 className="card-title">Plan de cobro acordado ({cuotasPlan.length} cuotas)</h3>
+                </div>
+                <div className="card-body">
+                  {cuotasPlan.length === 0 ? (
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+                      Este viaje aún no tiene un plan de cuotas configurado en Plan de Cobros.
                     </p>
-                  </div>
-                  <button className="btn btn-primary" onClick={() => setMostrarResumen(true)}>
-                    <Printer size={16} /> Abrir resumen imprimible
-                  </button>
+                  ) : (
+                    <div className="jf-table-wrap">
+                      <table className="jf-table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>Concepto / Observación</th>
+                            <th>Fecha prevista</th>
+                            <th style={{ textAlign: 'right' }}>Importe</th>
+                            <th style={{ textAlign: 'right' }}>Cobrado</th>
+                            <th style={{ textAlign: 'right' }}>Saldo</th>
+                            <th>Estado</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cuotasPlan.map((c, idx) => (
+                            <tr key={c.id}>
+                              <td><strong>{c.numero || idx + 1}</strong></td>
+                              <td>
+                                <strong>{c.concepto || `Cuota ${idx + 1}`}</strong>
+                                {(c.observacion || c.motivo) && (
+                                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{c.observacion || c.motivo}</div>
+                                )}
+                              </td>
+                              <td>{c.fechaPactada ? formatFechaLarga(c.fechaPactada) : '—'}</td>
+                              <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(c.importe, moneda)}</td>
+                              <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>{formatearMonto(c.importeCobrado, moneda)}</td>
+                              <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>{formatearMonto(c.saldoPendiente, moneda)}</td>
+                              <td><span className="badge badge-neutral">{c.estado}</span></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
           )}
+
+          {/* ---------------------- Financiamiento de la agencia ------------------ */}
+          {tab === 'financiamiento' && (
+            <div className="jf-ficha-seccion" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div className="metrics-strip">
+                <div className="metric-card">
+                  <div className="metric-label">Capital adelantado</div>
+                  <div className="metric-value" style={{ color: 'var(--warning)' }}>{formatearMonto(financiamientoViaje.totalAdelantado, moneda)}</div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Capital recuperado</div>
+                  <div className="metric-value" style={{ color: 'var(--success)' }}>{formatearMonto(financiamientoViaje.totalRecuperado, moneda)}</div>
+                </div>
+                <div className="metric-card">
+                  <div className="metric-label">Pendiente de recuperar</div>
+                  <div className="metric-value" style={{ color: financiamientoViaje.totalPendiente > 0 ? 'var(--danger)' : 'var(--success)' }}>
+                    {formatearMonto(financiamientoViaje.totalPendiente, moneda)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-header">
+                  <h3 className="card-title">Detalle de adelantos y recuperaciones (sin intereses)</h3>
+                </div>
+                <div className="card-body">
+                  {financiamientoViaje.adelantos.length === 0 ? (
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+                      No se registraron pagos clasificados como &ldquo;Adelanto de fondos propios de la agencia&rdquo; para este viaje.
+                    </p>
+                  ) : (
+                    <div className="jf-table-wrap">
+                      <table className="jf-table">
+                        <thead>
+                          <tr>
+                            <th>Fecha</th>
+                            <th>Proveedor</th>
+                            <th>Servicio</th>
+                            <th>Caja origen</th>
+                            <th style={{ textAlign: 'right' }}>Adelantado</th>
+                            <th style={{ textAlign: 'right' }}>Recuperado</th>
+                            <th style={{ textAlign: 'right' }}>Pendiente</th>
+                            <th>Estado</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {financiamientoViaje.adelantos.map((a) => (
+                            <tr key={a.id}>
+                              <td>{formatFechaLarga(a.fecha)}</td>
+                              <td><strong>{a.proveedor}</strong></td>
+                              <td>{a.servicio}</td>
+                              <td>{a.cajaNombre}</td>
+                              <td className="mono" style={{ textAlign: 'right' }}>{formatearMonto(a.montoAdelantado, a.moneda)}</td>
+                              <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>{formatearMonto(a.recuperado, a.moneda)}</td>
+                              <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>{formatearMonto(a.pendiente, a.moneda)}</td>
+                              <td><span className="badge badge-info">{a.estado}</span></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ---------------------- Historial financiero del viaje ---------------- */}
+          {tab === 'historial_fin' && (
+            <div className="jf-ficha-seccion">
+              <div className="card">
+                <div className="card-header">
+                  <h3 className="card-title">Historial financiero cronológico del ticket</h3>
+                </div>
+                <div className="card-body">
+                  {historialFinanciero.length === 0 ? (
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+                      Aún no hay movimientos financieros efectivos registrados para este viaje.
+                    </p>
+                  ) : (
+                    <div className="jf-table-wrap">
+                      <table className="jf-table">
+                        <thead>
+                          <tr>
+                            <th>Fecha</th>
+                            <th>Operación</th>
+                            <th>Detalle</th>
+                            <th>Caja</th>
+                            <th style={{ textAlign: 'right' }}>Importe</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {historialFinanciero.map((h) => (
+                            <tr key={h.id}>
+                              <td>{formatFechaLarga(h.fecha)}</td>
+                              <td><span className={`badge ${h.badge}`}>{h.tipo}</span></td>
+                              <td>{h.detalle}</td>
+                              <td>{h.caja}</td>
+                              <td className="mono" style={{ textAlign: 'right', fontWeight: 700, color: h.signo === '+' ? 'var(--success)' : h.signo === '-' ? 'var(--danger)' : 'var(--primary)' }}>
+                                {h.signo} {formatearMonto(h.monto, h.moneda)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
         </div>
       </div>
 
@@ -796,7 +1029,10 @@ export default function FichaViaje({
           clientesUnicos={[...new Set(cotizaciones.map((q) => q.cliente).filter(Boolean))]}
           cobros={derivarCobrosDesdeCotizaciones(cotizaciones)}
           pagosClientes={pagosClientes}
+          pagosTTOO={pagosTTOO}
           cotizaciones={cotizaciones}
+          planesCobro={planesCobro}
+          cajas={cajas}
           onCerrar={() => setModalCobro(false)}
           onGuardar={(pagos) => {
             onRegistrarCobrosClientesLote?.(pagos);
@@ -808,16 +1044,18 @@ export default function FichaViaje({
       {liquidacionActiva && (
         <RegistrarPagoLiquidacionModal
           liquidacion={liquidacionActiva}
+          cajas={cajas}
           onClose={() => setLiquidacionActiva(null)}
           onRegistrarLote={onRegistrarPagosLote}
         />
       )}
 
-      {mostrarResumen && (
-        <QuotePreviewModal
+      {mostrarEstadoCuenta && (
+        <EstadoCuentaModal
           quote={quote}
-          configMensual={configMensual}
-          onClose={() => setMostrarResumen(false)}
+          planesCobro={planesCobro}
+          pagosClientes={pagosClientes}
+          onClose={() => setMostrarEstadoCuenta(false)}
         />
       )}
 

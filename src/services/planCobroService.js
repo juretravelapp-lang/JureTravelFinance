@@ -25,11 +25,12 @@ export function crearPlanVacio(ventaId, totalVenta, moneda = 'USD', extras = {})
   };
 }
 
-export function crearCuota({ importe, fecha, numero, concepto = '' }) {
+export function crearCuota({ importe, fecha, numero, concepto = '', observacion = '' }) {
   return {
     id: `CUO-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     numero: numero || 1,
     concepto: concepto || '',
+    observacion: observacion || '',
     importe: Number(importe) || 0,
     importeOriginal: Number(importe) || 0,
     fechaPactada: fecha,

@@ -81,8 +81,7 @@ export default function StepDatosViaje({
             {campo('Pasajeros (Pax) *', <input type="number" min="1" className="input-field" value={pax} onChange={(e) => setPax?.(e.target.value)} />, 'pax')}
             {campo('Moneda base', (
               <select className="select-field" value={moneda} onChange={(e) => setMoneda?.(e.target.value)}>
-                <option value="USD">USD (Dolares)</option>
-                <option value="ARS">ARS (Pesos)</option>
+                <option value="USD">USD (Dólares)</option>
               </select>
             ), 'moneda')}
           </div>

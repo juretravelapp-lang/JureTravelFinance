@@ -13,7 +13,8 @@ export function normalizarMedio(m) {
   if (!m || typeof m !== 'object') return null;
   return {
     id: m.id || `MED-${Math.random().toString(36).slice(2, 9)}`,
-    tipo: (m.tipo === 'pago' ? 'pago' : 'cobro'),
+    codigo: m.codigo || m.id || '',
+    tipo: ['cobro', 'pago', 'ambos'].includes(m.tipo) ? m.tipo : 'ambos',
     nombre: (m.nombre || '').trim(),
     activo: m.activo !== false
   };

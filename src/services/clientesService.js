@@ -4,13 +4,51 @@ import { STORAGE_KEY_CLIENTES } from '../config/storage';
 
 export const ESTADOS_CLIENTE = ['activo', 'inactivo'];
 
-export function crearClienteVacio() {
+export function normalizarDni(dni = '') {
+  return String(dni || '').replace(/[\s.-]/g, '').trim();
+}
+
+export function calcularEdad(fechaNacimiento = '') {
+  if (!fechaNacimiento) return '';
+  const partes = String(fechaNacimiento).split('-').map(Number);
+  if (partes.length !== 3 || partes.some((n) => Number.isNaN(n))) return '';
+  const [anio, mes, dia] = partes;
+  const nac = new Date(anio, mes - 1, dia);
+  if (Number.isNaN(nac.getTime())) return '';
+  const hoy = new Date();
+  let edad = hoy.getFullYear() - nac.getFullYear();
+  const m = hoy.getMonth() - nac.getMonth();
+  if (m < 0 || (m === 0 && hoy.getDate() < nac.getDate())) {
+    edad -= 1;
+  }
+  return edad >= 0 && edad <= 130 ? edad : '';
+}
+
+export function existeClienteConDni(clientes = [], dni = '', excluirId = null) {
+  const target = normalizarDni(dni);
+  if (!target) return null;
+  return (
+    (clientes || []).find(
+      (c) => c.id !== excluirId && normalizarDni(c.documento) === target
+    ) || null
+  );
+}
+
+export function crearClienteVacio(inicial = {}) {
+  const nombrePila = (inicial.nombrePila || '').trim();
+  const apellido = (inicial.apellido || '').trim();
+  const nombre = (inicial.nombre || `${nombrePila} ${apellido}`.trim()).trim();
+  const fechaNacimiento = inicial.fechaNacimiento || '';
   return {
     id: `CLI-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-    nombre: '',
-    documento: '',
-    email: '',
-    telefono: '',
+    nombrePila,
+    apellido,
+    nombre,
+    documento: inicial.documento || '',
+    fechaNacimiento,
+    edad: calcularEdad(fechaNacimiento),
+    email: inicial.email || '',
+    telefono: inicial.telefono || '',
     domicilio: '',
     observaciones: '',
     estado: 'activo',
@@ -21,12 +59,21 @@ export function crearClienteVacio() {
 
 export function normalizarCliente(c) {
   if (!c || typeof c !== 'object') return null;
+  const nombrePila = (c.nombrePila || '').trim();
+  const apellido = (c.apellido || '').trim();
+  const nombreCombinado = `${nombrePila} ${apellido}`.trim();
+  const nombreFinal = (nombreCombinado || c.nombre || '').trim();
+  const fechaNacimiento = c.fechaNacimiento || '';
   return {
     id: c.id || `CLI-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-    nombre: (c.nombre || '').trim(),
-    documento: c.documento || '',
-    email: c.email || '',
-    telefono: c.telefono || '',
+    nombrePila: nombrePila || (nombreFinal ? nombreFinal.split(/\s+/)[0] : ''),
+    apellido: apellido || (nombreFinal && nombreFinal.includes(' ') ? nombreFinal.split(/\s+/).slice(1).join(' ') : ''),
+    nombre: nombreFinal,
+    documento: String(c.documento || c.dni || '').trim(),
+    fechaNacimiento,
+    edad: calcularEdad(fechaNacimiento),
+    email: (c.email || '').trim(),
+    telefono: (c.telefono || '').trim(),
     domicilio: c.domicilio || '',
     observaciones: c.observaciones || '',
     estado: ESTADOS_CLIENTE.includes(c.estado) ? c.estado : 'activo',
@@ -101,7 +148,8 @@ export function buscarORegistrarCliente(clientes = [], datos = {}) {
     encontrado = lista.find((c) => c.id === idBuscado) || null;
   }
   if (!encontrado && doc) {
-    encontrado = lista.find((c) => (c.documento || '').trim() === doc) || null;
+    const docNorm = normalizarDni(doc);
+    encontrado = lista.find((c) => normalizarDni(c.documento) === docNorm) || null;
   }
   if (!encontrado && nombre) {
     encontrado = buscarCliente(lista, nombre);

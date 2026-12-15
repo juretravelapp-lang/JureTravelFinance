@@ -15,9 +15,15 @@ export default function Header({
     switch (activeTab) {
       case 'cotizador':
         return {
-          breadcrumb: 'COTIZADOR / VIAJES',
-          title: 'Cotizador de Viajes',
-          sub: 'Venta al cliente, costo real y margen neto'
+          breadcrumb: 'VIAJES / CARGA DE VIAJE',
+          title: 'Carga de Viajes',
+          sub: 'Registro de viaje concretado, servicios y costos'
+        };
+      case 'clientes':
+        return {
+          breadcrumb: 'CLIENTES / PASO 1',
+          title: 'Clientes',
+          sub: 'Búsqueda por DNI o nombre y selección del titular del viaje'
         };
       case 'historial':
         return {
@@ -43,6 +49,12 @@ export default function Header({
           title: 'Configuración Mensual TTOs',
           sub: 'Bloques de emisión y vencimientos de pago'
         };
+      case 'cajas':
+        return {
+          breadcrumb: 'TESORERÍA / CAJAS & CONTABILIDAD',
+          title: 'Cajas & Finanzas',
+          sub: 'Inicio de caja, movimientos, gastos personales/empresa y apalancamiento'
+        };
       case 'pagosTTOO':
         return {
           breadcrumb: 'COBRANZAS / PAGOS A TTOOS',
@@ -51,9 +63,27 @@ export default function Header({
         };
       case 'cobros':
         return {
-          breadcrumb: 'COBRANZAS / CLIENTES',
+          breadcrumb: 'TESORERÍA / CALENDARIO DE COBROS',
           title: 'Calendario de Cobros',
-          sub: 'Cuentas a cobrar a clientes y saldos'
+          sub: 'Cuentas a cobrar a clientes y vencimientos'
+        };
+      case 'ccClientes':
+        return {
+          breadcrumb: 'TESORERÍA / COBROS A CLIENTES',
+          title: 'Cobros a clientes',
+          sub: 'Cobrado, previsibilidad de cobros y ranking de deudores'
+        };
+      case 'ccProveedores':
+        return {
+          breadcrumb: 'TESORERÍA / PAGOS A PROVEEDORES',
+          title: 'Pagos a proveedores',
+          sub: 'Obligaciones con TTOO y saldos pendientes'
+        };
+      case 'reportes':
+        return {
+          breadcrumb: 'TESORERÍA / INFORMES',
+          title: 'Informes financieros',
+          sub: 'Reportes ejecutivos y exportación'
         };
       case 'dashboard':
         return {
@@ -112,7 +142,7 @@ export default function Header({
         {activeTab !== 'cotizador' && (
           <button className="btn btn-primary btn-sm" onClick={onNewQuote}>
             <Plus size={15} />
-            <span>Nueva cotización</span>
+            <span>Cargar viaje</span>
           </button>
         )}
 

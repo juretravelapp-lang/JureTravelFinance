@@ -3,6 +3,8 @@
 // Enfocado en previsibilidad de cobros a futuro cercano (vencido, 7, 15 y 30 días)
 // y situación general de la cartera de clientes frente a sus planes de cobro.
 import React, { useState, useMemo } from 'react';
+import './calendarios.css';
+import '../Cajas/billetera.css';
 import {
   Wallet,
   Search,
@@ -10,19 +12,19 @@ import {
   CalendarClock,
   AlertTriangle,
   Users,
-  CheckCircle2,
-  ArrowRight
+  ArrowRight,
+  Trophy,
+  ArrowDownLeft
 } from 'lucide-react';
 import { ccCliente, resumenGeneralClientes } from '../../services/cuentaCorrienteService';
 import { formatearMonto, formatFechaLarga, hoyISO } from '../../services/calendarioService';
 
-const HORIZONTE_LABELS = [
-  { key: 'vencido', label: 'Vencido', color: 'var(--danger)', sub: 'Cobro atrasado' },
-  { key: 'proximos7', label: 'Próximos 7 días', color: 'var(--warning)', sub: 'Urgente esta semana' },
-  { key: 'proximos15', label: '8 a 15 días', color: 'var(--primary)', sub: 'Quincena' },
-  { key: 'proximos30', label: '16 a 30 días', color: 'var(--info)', sub: 'Mes próximo' },
-  { key: 'masDe30', label: '+30 días / Sin fecha', color: 'var(--text-muted)', sub: 'Largo plazo' }
-];
+function sumarDiasISO(fechaISO, dias) {
+  if (!fechaISO) return '';
+  const [y, m, d] = fechaISO.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + dias);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
 
 export default function CuentaCorrienteClientesView({
   clientes = [],
@@ -36,6 +38,8 @@ export default function CuentaCorrienteClientesView({
   const [vista, setVista] = useState('general'); // 'general' | 'detalle'
   const [seleccionado, setSeleccionado] = useState('');
   const [busqueda, setBusqueda] = useState('');
+  const [filtroHorizonte, setFiltroHorizonte] = useState('vencido_30'); // 'vencido_30' | 'hoy' | '7' | '15' | '30' | '180'
+  const [ordenRanking, setOrdenRanking] = useState('monto'); // 'monto' | 'proximidad'
 
   const hoy = hoyISO();
 
@@ -62,312 +66,368 @@ export default function CuentaCorrienteClientesView({
     [clienteActivo, cotizaciones, pagosClientes, planesCobro, configMensual, pagosTTOO, pagosTTOOManuales]
   );
 
-  const clientesFiltrados = useMemo(() => {
+  const cobradoPeriodos = useMemo(() => {
+    const anio = hoy.slice(0, 4);
+    const mesActual = hoy.slice(0, 7);
+    const mesNum = Number(hoy.slice(5, 7));
+    const semInicio = mesNum <= 6 ? `${anio}-01-01` : `${anio}-07-01`;
+    const semFin = mesNum <= 6 ? `${anio}-06-30` : `${anio}-12-31`;
+    const hace7 = sumarDiasISO(hoy, -6);
+
+    const acc = { dia: 0, semana: 0, mes: 0, semestre: 0, anio: 0 };
+    (pagosClientes || []).forEach((p) => {
+      if (!p || !p.fecha) return;
+      const monto = Number(p.equivalente) > 0 ? Number(p.equivalente) : Number(p.monto) || 0;
+      if (monto <= 0) return;
+      if (p.fecha === hoy) acc.dia += monto;
+      if (p.fecha >= hace7 && p.fecha <= hoy) acc.semana += monto;
+      if (p.fecha.startsWith(mesActual)) acc.mes += monto;
+      if (p.fecha >= semInicio && p.fecha <= semFin) acc.semestre += monto;
+      if (p.fecha.startsWith(anio)) acc.anio += monto;
+    });
+    return acc;
+  }, [pagosClientes, hoy]);
+
+  const previsibilidad = useMemo(() => {
+    const d7 = sumarDiasISO(hoy, 7);
+    const d15 = sumarDiasISO(hoy, 15);
+    const d30 = sumarDiasISO(hoy, 30);
+    const d180 = sumarDiasISO(hoy, 180);
+
+    const acc = { vencido: 0, dia: 0, semana: 0, quincena: 0, mes: 0, semestre: 0 };
+    (general.proximosCobros || []).forEach((c) => {
+      const m = Number(c.saldo) || 0;
+      if (m <= 0) return;
+      if (!c.fecha) return;
+      if (c.fecha < hoy) acc.vencido += m;
+      else {
+        if (c.fecha === hoy) acc.dia += m;
+        if (c.fecha <= d7) acc.semana += m;
+        if (c.fecha <= d15) acc.quincena += m;
+        if (c.fecha <= d30) acc.mes += m;
+        if (c.fecha <= d180) acc.semestre += m;
+      }
+    });
+    return acc;
+  }, [general.proximosCobros, hoy]);
+
+  const agendaFiltrada = useMemo(() => {
+    const d7 = sumarDiasISO(hoy, 7);
+    const d15 = sumarDiasISO(hoy, 15);
+    const d30 = sumarDiasISO(hoy, 30);
+    const d180 = sumarDiasISO(hoy, 180);
+
+    return (general.proximosCobros || []).filter((c) => {
+      if (!c.fecha) return false;
+      if (filtroHorizonte === 'vencido_30') return c.fecha <= d30;
+      if (filtroHorizonte === 'hoy') return c.fecha === hoy;
+      if (filtroHorizonte === '7') return c.fecha >= hoy && c.fecha <= d7;
+      if (filtroHorizonte === '15') return c.fecha >= hoy && c.fecha <= d15;
+      if (filtroHorizonte === '30') return c.fecha >= hoy && c.fecha <= d30;
+      if (filtroHorizonte === '180') return c.fecha >= hoy && c.fecha <= d180;
+      return true;
+    });
+  }, [general.proximosCobros, filtroHorizonte, hoy]);
+
+  const rankingDeudores = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
-    if (!q) return general.porCliente;
-    return general.porCliente.filter((c) => (c.cliente || '').toLowerCase().includes(q));
-  }, [general.porCliente, busqueda]);
+    const conDeuda = (general.porCliente || []).filter((c) => {
+      if (Number(c.saldo) <= 0.005) return false;
+      if (q && !(c.cliente || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+    return [...conDeuda].sort((a, b) => {
+      if (ordenRanking === 'proximidad') {
+        const fa = a.proximoVencimiento || '9999-99-99';
+        const fb = b.proximoVencimiento || '9999-99-99';
+        const cmp = fa.localeCompare(fb);
+        if (cmp !== 0) return cmp;
+      }
+      return (Number(b.saldo) || 0) - (Number(a.saldo) || 0);
+    });
+  }, [general.porCliente, busqueda, ordenRanking]);
 
   const abrirDetalle = (nombreCliente) => {
     setSeleccionado(nombreCliente);
     setVista('detalle');
   };
 
-  const cobrosFuturoCercano = general.proximosCobros.filter((c) => c.horizonte !== 'masDe30');
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1220px' }}>
-      {/* Selector de vista: Panorama General vs Detalle por Cliente */}
-      <div className="view-header" style={{ marginBottom: 0 }}>
-        <div className="toolbar" style={{ gap: '8px' }}>
+    <div className="bil-shell">
+      <header className="bil-topbar">
+        <div>
+          <div className="bil-eyebrow">Tesorería · Cobros a Clientes</div>
+          <h2 className="bil-title">
+            <ArrowDownLeft size={20} color="#059669" />
+            Cobros a clientes (USD)
+          </h2>
+        </div>
+        <div className="cal-segments">
           <button
-            className={vista === 'general' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+            type="button"
+            className={`cal-seg-btn ${vista === 'general' ? 'cal-seg-btn--active' : ''}`}
             onClick={() => setVista('general')}
           >
-            <Users size={14} />
-            <span>Panorama General</span>
+            <Users size={14} /> Resumen y Ranking
           </button>
           <button
-            className={vista === 'detalle' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+            type="button"
+            className={`cal-seg-btn ${vista === 'detalle' ? 'cal-seg-btn--active' : ''}`}
             onClick={() => setVista('detalle')}
           >
-            <Wallet size={14} />
-            <span>Cuenta por Cliente</span>
+            <Wallet size={14} /> Cuenta por Cliente
           </button>
         </div>
-      </div>
+      </header>
 
       {vista === 'general' ? (
         <>
-          {/* 1. KPIs Globales de la Cartera */}
-          <div className="metrics-strip">
-            <div className="metric-card">
-              <div className="metric-label">Total Vendido</div>
-              <div className="metric-value">{formatearMonto(general.totales.totalVendido, 'USD')}</div>
-              <div className="metric-sub">{general.totales.totalClientes} clientes con viajes</div>
+          {/* 1. BLOQUE PRINCIPAL: COBRADO A CLIENTES (AÑO, SEMESTRE, MES, SEMANA, DÍA) */}
+          <section>
+            <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+              Cobrado a clientes (ingresos reales)
             </div>
-            <div className="metric-card">
-              <div className="metric-label">Cobrado Total</div>
-              <div className="metric-value" style={{ color: 'var(--success)' }}>
-                {formatearMonto(general.totales.totalCobrado, 'USD')}
+            <div className="cal-kpi-strip" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+              <div className="cal-kpi-cell cal-kpi-cell--hero">
+                <div className="cal-kpi-label">En el año ({hoy.slice(0, 4)})</div>
+                <div className="cal-kpi-value">{formatearMonto(cobradoPeriodos.anio, 'USD')}</div>
+                <div className="cal-kpi-sub">Total histórico: {formatearMonto(general.totales.totalCobrado, 'USD')}</div>
               </div>
-              <div className="metric-sub">Ingresos acumulados</div>
-            </div>
-            <div className="metric-card">
-              <div className="metric-label">Por Cobrar (Saldo Total)</div>
-              <div
-                className="metric-value"
-                style={{ color: general.totales.saldo > 0 ? 'var(--danger)' : 'var(--success)' }}
-              >
-                {formatearMonto(general.totales.saldo, 'USD')}
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Semestre actual</div>
+                <div className="cal-kpi-value" style={{ color: '#059669' }}>{formatearMonto(cobradoPeriodos.semestre, 'USD')}</div>
+                <div className="cal-kpi-sub">{Number(hoy.slice(5, 7)) <= 6 ? 'Ene – Jun' : 'Jul – Dic'}</div>
               </div>
-              <div className="metric-sub">{general.totales.clientesConSaldo} clientes con saldo</div>
-            </div>
-            <div className="metric-card">
-              <div className="metric-label">Cobros Próximos 30 días</div>
-              <div className="metric-value" style={{ color: 'var(--primary)' }}>
-                {formatearMonto(
-                  general.horizonte.vencido +
-                    general.horizonte.proximos7 +
-                    general.horizonte.proximos15 +
-                    general.horizonte.proximos30,
-                  'USD'
-                )}
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Mes actual</div>
+                <div className="cal-kpi-value" style={{ color: '#059669' }}>{formatearMonto(cobradoPeriodos.mes, 'USD')}</div>
+                <div className="cal-kpi-sub">{hoy.slice(0, 7)}</div>
               </div>
-              <div className="metric-sub">Incluye vencidos + próximos 30 días</div>
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Últimos 7 días</div>
+                <div className="cal-kpi-value">{formatearMonto(cobradoPeriodos.semana, 'USD')}</div>
+                <div className="cal-kpi-sub">Semana</div>
+              </div>
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Hoy</div>
+                <div className="cal-kpi-value">{formatearMonto(cobradoPeriodos.dia, 'USD')}</div>
+                <div className="cal-kpi-sub">{formatFechaLarga(hoy)}</div>
+              </div>
             </div>
-          </div>
+          </section>
 
-          {/* 2. Previsibilidad a Futuro Cercano */}
-          <div className="card">
-            <div className="card-header">
-              <div className="card-title-group">
-                <div className="card-icon">
-                  <CalendarClock size={18} />
+          {/* 2. PREVISIBILIDAD DE COBROS (FUTURO CERCANO: DÍA, SEMANA, QUINCENA, MES, SEMESTRE) */}
+          <section>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <CalendarClock size={14} color="var(--primary)" /> Previsibilidad de Cobros (Futuro Cercano)
+              </div>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                Saldo total por cobrar: <strong className="mono" style={{ color: 'var(--jure-navy)' }}>{formatearMonto(general.totales.saldo, 'USD')}</strong> ({general.totales.clientesConSaldo} clientes)
+              </span>
+            </div>
+            <div className="cal-kpi-strip">
+              <div className="cal-kpi-cell" style={previsibilidad.vencido > 0 ? { background: 'rgba(239, 68, 68, 0.04)' } : undefined}>
+                <div className="cal-kpi-label" style={{ color: 'var(--danger)' }}>Vencido</div>
+                <div className="cal-kpi-value" style={{ color: previsibilidad.vencido > 0 ? 'var(--danger)' : 'var(--jure-navy)' }}>
+                  {formatearMonto(previsibilidad.vencido, 'USD')}
                 </div>
-                <div>
-                  <h3 className="card-title">Previsibilidad de Cobros (Futuro Cercano)</h3>
-                  <p className="card-subtitle">
-                    Cuánto dinero tenés pactado cobrar según los planes de cuotas y saldos de cada cliente
-                  </p>
-                </div>
+                <div className="cal-kpi-sub">Atrasado</div>
+              </div>
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Día (Hoy)</div>
+                <div className="cal-kpi-value">{formatearMonto(previsibilidad.dia, 'USD')}</div>
+                <div className="cal-kpi-sub">Vence hoy</div>
+              </div>
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Semana (7d)</div>
+                <div className="cal-kpi-value">{formatearMonto(previsibilidad.semana, 'USD')}</div>
+                <div className="cal-kpi-sub">Próximos 7 días</div>
+              </div>
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Quincena (15d)</div>
+                <div className="cal-kpi-value">{formatearMonto(previsibilidad.quincena, 'USD')}</div>
+                <div className="cal-kpi-sub">Próximos 15 días</div>
+              </div>
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Mes (30d)</div>
+                <div className="cal-kpi-value" style={{ color: 'var(--primary)' }}>{formatearMonto(previsibilidad.mes, 'USD')}</div>
+                <div className="cal-kpi-sub">Próximos 30 días</div>
+              </div>
+              <div className="cal-kpi-cell">
+                <div className="cal-kpi-label">Semestre (180d)</div>
+                <div className="cal-kpi-value">{formatearMonto(previsibilidad.semestre, 'USD')}</div>
+                <div className="cal-kpi-sub">Próximos 6 meses</div>
+              </div>
+            </div>
+          </section>
+
+          {/* 3. AGENDA DE PRÓXIMOS COBROS */}
+          <section className="bil-feed">
+            <div className="bil-feed-header">
+              <h3 className="bil-feed-title">
+                <AlertTriangle size={17} color="var(--jure-orange)" />
+                Agenda de Próximos Cobros
+                <span className="badge badge-neutral mono">{agendaFiltrada.length}</span>
+              </h3>
+              <div className="bil-pill-group">
+                {[
+                  { id: 'vencido_30', label: 'Vencidos + 30d' },
+                  { id: 'hoy', label: 'Hoy' },
+                  { id: '7', label: '7 días' },
+                  { id: '15', label: '15 días' },
+                  { id: '30', label: '30 días' },
+                  { id: '180', label: 'Semestre' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`bil-pill ${filtroHorizonte === opt.id ? 'bil-pill--active' : ''}`}
+                    onClick={() => setFiltroHorizonte(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                gap: '12px'
-              }}
-            >
-              {HORIZONTE_LABELS.map((h) => (
-                <div
-                  key={h.key}
-                  style={{
-                    padding: '14px 16px',
-                    borderRadius: 'var(--radius-md)',
-                    background: 'var(--bg-subtle)',
-                    border: '1px solid var(--border)'
-                  }}
-                >
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: h.color, textTransform: 'uppercase' }}>
-                    {h.label}
-                  </div>
-                  <div className="mono" style={{ fontSize: '1.22rem', fontWeight: 800, marginTop: '4px', color: 'var(--text-main)' }}>
-                    {formatearMonto(general.horizonte[h.key], 'USD')}
-                  </div>
-                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '2px' }}>{h.sub}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 3. Próximos Cobros Esperados (30 días + vencidos) */}
-          <div className="card">
-            <div className="card-header">
-              <div className="card-title-group">
-                <div className="card-icon">
-                  <AlertTriangle size={18} />
-                </div>
-                <div>
-                  <h3 className="card-title">Agenda de Próximos Cobros (Vencidos y 30 días)</h3>
-                  <p className="card-subtitle">Detalle cronológico de cuotas y saldos próximos a ingresar</p>
-                </div>
-              </div>
-              <span className="badge badge-info">{cobrosFuturoCercano.length} vencimientos</span>
-            </div>
-
-            {cobrosFuturoCercano.length === 0 ? (
-              <div className="empty-state">
-                <h3>Sin cobros pendientes en los próximos 30 días</h3>
-                <p>Cuando asocies planes de cobro o viajes con saldo próximo, aparecerán acá.</p>
+            {agendaFiltrada.length === 0 ? (
+              <div className="bil-empty">
+                Sin cobros pendientes para el horizonte seleccionado.
               </div>
             ) : (
-              <div className="jf-table-wrap">
-                <table className="jf-table">
-                  <thead>
-                    <tr>
-                      <th>Fecha pactada</th>
-                      <th>Cliente</th>
-                      <th>Viaje / Concepto</th>
-                      <th>Situación</th>
-                      <th style={{ textAlign: 'right' }}>Importe a cobrar</th>
-                      <th style={{ textAlign: 'right' }}>Acción</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cobrosFuturoCercano.map((c) => (
-                      <tr key={`${c.ventaId}-${c.id}`}>
-                        <td>
-                          <strong>{c.fecha ? formatFechaLarga(c.fecha) : 'Sin fecha'}</strong>
-                        </td>
-                        <td>
-                          <strong>{c.cliente}</strong>
-                        </td>
-                        <td>
-                          <div>{c.destino}</div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                            {c.ventaId} · {c.concepto}
-                          </div>
-                        </td>
-                        <td>
-                          <span
-                            className={`badge ${
-                              c.horizonte === 'vencido'
-                                ? 'badge-danger'
-                                : c.horizonte === 'proximos7'
-                                  ? 'badge-warning'
-                                  : 'badge-info'
-                            }`}
-                          >
-                            {c.horizonte === 'vencido'
-                              ? 'Vencido'
-                              : c.horizonte === 'proximos7'
-                                ? 'Próximos 7 días'
-                                : c.horizonte === 'proximos15'
-                                  ? '8 a 15 días'
-                                  : '16 a 30 días'}
-                          </span>
-                        </td>
-                        <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+              <div className="bil-list">
+                {agendaFiltrada.map((c) => {
+                  const vencido = c.fecha && c.fecha < hoy;
+                  const esHoy = c.fecha === hoy;
+                  return (
+                    <div key={`${c.ventaId}-${c.id}`} className="bil-row">
+                      <div className={`bil-row-icon ${vencido ? 'bil-row-icon--out' : esHoy ? 'bil-row-icon--warn' : 'bil-row-icon--in'}`}>
+                        <ArrowDownLeft size={17} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="bil-row-title">
+                          <span>{c.cliente}</span>
+                          {vencido && <span className="badge badge-danger">Vencido</span>}
+                          {esHoy && <span className="badge badge-warning">Vence hoy</span>}
+                          <span className="badge badge-neutral mono">{c.ventaId}</span>
+                        </div>
+                        <div className="bil-row-meta">
+                          <span>{c.destino}</span>
+                          <span>· {c.concepto}</span>
+                        </div>
+                      </div>
+                      <div className="bil-row-right">
+                        <div className="bil-row-amount" style={{ color: vencido ? '#dc2626' : '#059669' }}>
                           {formatearMonto(c.saldo, c.moneda)}
-                        </td>
-                        <td style={{ textAlign: 'right' }}>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span className="bil-row-date">{c.fecha ? formatFechaLarga(c.fecha) : 'Sin fecha'}</span>
                           <button
+                            type="button"
                             className="btn btn-secondary btn-sm"
+                            style={{ padding: '2px 8px', fontSize: '0.72rem' }}
                             onClick={() => abrirDetalle(c.cliente)}
                           >
-                            Ver cliente <ArrowRight size={13} />
+                            Ver <ArrowRight size={11} />
                           </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* 4. Situación General por Cliente */}
-          <div className="card">
-            <div className="card-header">
-              <div className="card-title-group">
-                <div className="card-icon">
-                  <Users size={18} />
+          {/* 4. RANKING DE DEUDORES */}
+          <section className="bil-feed">
+            <div className="bil-feed-header">
+              <h3 className="bil-feed-title">
+                <Trophy size={17} color="var(--primary)" />
+                Ranking de Deudores
+                <span className="badge badge-neutral mono">{rankingDeudores.length}</span>
+              </h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                <div className="bil-pill-group">
+                  <button
+                    type="button"
+                    className={`bil-pill ${ordenRanking === 'monto' ? 'bil-pill--active' : ''}`}
+                    onClick={() => setOrdenRanking('monto')}
+                  >
+                    Mayor deuda (USD)
+                  </button>
+                  <button
+                    type="button"
+                    className={`bil-pill ${ordenRanking === 'proximidad' ? 'bil-pill--active' : ''}`}
+                    onClick={() => setOrdenRanking('proximidad')}
+                  >
+                    Más próximo a vencer
+                  </button>
                 </div>
-                <div>
-                  <h3 className="card-title">Situación de Cuenta por Cliente</h3>
-                  <p className="card-subtitle">Comparativa de vendido, cobrado y saldo pendiente de cada cliente</p>
+                <div className="bil-search" style={{ minWidth: '210px' }}>
+                  <Search size={14} />
+                  <input
+                    className="input-field"
+                    placeholder="Buscar deudor..."
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                  />
                 </div>
-              </div>
-
-              <div style={{ position: 'relative', minWidth: '240px' }}>
-                <Search
-                  size={14}
-                  style={{
-                    position: 'absolute',
-                    left: '10px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    color: 'var(--text-muted)'
-                  }}
-                />
-                <input
-                  className="input-field"
-                  style={{ paddingLeft: '30px', height: '34px' }}
-                  placeholder="Buscar cliente..."
-                  value={busqueda}
-                  onChange={(e) => setBusqueda(e.target.value)}
-                />
               </div>
             </div>
 
-            {clientesFiltrados.length === 0 ? (
-              <div className="empty-state">
-                <h3>Sin clientes para mostrar</h3>
-                <p>No hay ventas registradas que coincidan con la búsqueda.</p>
+            {rankingDeudores.length === 0 ? (
+              <div className="bil-empty">
+                No hay clientes con saldo pendiente para los filtros aplicados.
               </div>
             ) : (
               <div className="jf-table-wrap">
                 <table className="jf-table">
                   <thead>
                     <tr>
+                      <th style={{ width: '50px' }}>#</th>
                       <th>Cliente</th>
                       <th style={{ textAlign: 'center' }}>Viajes</th>
-                      <th style={{ textAlign: 'right' }}>Vendido</th>
-                      <th style={{ textAlign: 'right' }}>Cobrado</th>
-                      <th style={{ textAlign: 'right' }}>Saldo pendiente</th>
                       <th>Próximo vencimiento</th>
-                      <th>Estado</th>
+                      <th style={{ textAlign: 'right' }}>Cobrado</th>
+                      <th style={{ textAlign: 'right' }}>Saldo adeudado</th>
                       <th style={{ textAlign: 'right' }}></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {clientesFiltrados.map((row) => (
+                    {rankingDeudores.map((row, idx) => (
                       <tr key={row.cliente}>
+                        <td className="mono" style={{ fontWeight: 800, color: idx < 3 ? 'var(--primary)' : 'var(--text-muted)' }}>
+                          #{idx + 1}
+                        </td>
                         <td>
-                          <strong>{row.cliente}</strong>
+                          <strong style={{ color: 'var(--jure-navy)' }}>{row.cliente}</strong>
+                          {row.vencidas > 0 && (
+                            <span className="badge badge-danger" style={{ marginLeft: '6px' }}>
+                              {row.vencidas} vencida(s)
+                            </span>
+                          )}
                         </td>
                         <td style={{ textAlign: 'center' }}>{row.cantidadViajes}</td>
-                        <td className="mono" style={{ textAlign: 'right' }}>
-                          {formatearMonto(row.totalVendido, row.moneda)}
-                        </td>
-                        <td className="mono" style={{ textAlign: 'right', color: 'var(--success)' }}>
-                          {formatearMonto(row.cobrado, row.moneda)}
-                        </td>
-                        <td
-                          className="mono"
-                          style={{
-                            textAlign: 'right',
-                            fontWeight: 700,
-                            color: row.saldo > 0 ? 'var(--danger)' : 'var(--success)'
-                          }}
-                        >
-                          {formatearMonto(row.saldo, row.moneda)}
-                        </td>
                         <td>
                           {row.proximoVencimiento ? (
-                            <span>
-                              {formatFechaLarga(row.proximoVencimiento)} ({formatearMonto(row.proximoMonto, row.moneda)})
+                            <span style={{ color: row.proximoVencimiento < hoy ? 'var(--danger)' : 'var(--text-main)', fontWeight: 600 }}>
+                              {formatFechaLarga(row.proximoVencimiento)} · <span className="mono">{formatearMonto(row.proximoMonto, row.moneda)}</span>
                             </span>
                           ) : (
-                            <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            <span style={{ color: 'var(--text-muted)' }}>Sin fecha</span>
                           )}
                         </td>
-                        <td>
-                          {row.saldo <= 0.005 ? (
-                            <span className="badge badge-success">
-                              <CheckCircle2 size={11} /> Al día
-                            </span>
-                          ) : row.vencidas > 0 ? (
-                            <span className="badge badge-danger">{row.vencidas} vencida(s)</span>
-                          ) : (
-                            <span className="badge badge-warning">Con saldo</span>
-                          )}
+                        <td className="mono" style={{ textAlign: 'right', color: '#059669' }}>
+                          {formatearMonto(row.cobrado, row.moneda)}
+                        </td>
+                        <td className="mono" style={{ textAlign: 'right', fontWeight: 800, color: '#dc2626' }}>
+                          {formatearMonto(row.saldo, row.moneda)}
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           <button
+                            type="button"
                             className="btn btn-outline btn-sm"
                             onClick={() => abrirDetalle(row.cliente)}
                           >
@@ -380,7 +440,7 @@ export default function CuentaCorrienteClientesView({
                 </table>
               </div>
             )}
-          </div>
+          </section>
         </>
       ) : (
         /* VISTA DETALLE POR CLIENTE */

@@ -1,7 +1,6 @@
 // driveService.js - Bidirectional Google Drive Sync & Database Service for JureFinance
 // Connected Root Folder: https://drive.google.com/drive/u/4/folders/19uQ5nKKN_tRw080ecqb-buUOQWqkhwka
 
-import REAL_DRIVE_DATA from '../data/driveLiveRealData.json';
 import { STORAGE_KEY_QUOTES, STORAGE_KEY_COBROS_CLIENTES } from '../config/storage';
 
 const STORAGE_KEY_FILES = 'jurefinance_drive_real_v7';
@@ -170,32 +169,14 @@ export function getAllClientFiles() {
     const saved = localStorage.getItem(STORAGE_KEY_FILES);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object' && Object.keys(parsed).length >= 100) {
-        let changed = false;
-        // Merge real drive initial data if localStorage has empty files for known folders
-        for (const [key, initialClient] of Object.entries(REAL_DRIVE_DATA)) {
-          if (Array.isArray(initialClient.archivos) && initialClient.archivos.length > 0) {
-            const currentFiles = parsed[key]?.archivos || parsed[key]?.todosLosArchivos || [];
-            if (!parsed[key] || currentFiles.length === 0) {
-              parsed[key] = {
-                ...(parsed[key] || {}),
-                ...initialClient
-              };
-              changed = true;
-            }
-          }
-        }
-        if (changed) {
-          localStorage.setItem(STORAGE_KEY_FILES, JSON.stringify(parsed));
-        }
+      if (parsed && typeof parsed === 'object') {
         return parsed;
       }
     }
   } catch (err) {
     console.error('Error al leer archivos de Drive', err);
   }
-  localStorage.setItem(STORAGE_KEY_FILES, JSON.stringify(REAL_DRIVE_DATA));
-  return REAL_DRIVE_DATA;
+  return {};
 }
 
 /**
@@ -786,11 +767,8 @@ function normalizeClientTree(rawTree, oldTree, isV3) {
     // PROTECCIÓN ANTI-SOBREESCRITURA: si el remoto devolvió 0 archivos pero localmente teníamos, conservarlos.
     if (fileList.length === 0) {
       const oldKnownFiles = oldTree[cName]?.archivos || oldTree[cName]?.todosLosArchivos || [];
-      const initialKnownFiles = REAL_DRIVE_DATA[cName]?.archivos || [];
       if (oldKnownFiles.length > 0) {
         fileList = oldKnownFiles;
-      } else if (initialKnownFiles.length > 0) {
-        fileList = initialKnownFiles;
       }
     }
 

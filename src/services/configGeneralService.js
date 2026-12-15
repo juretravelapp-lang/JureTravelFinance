@@ -1,5 +1,7 @@
 // configGeneralService.js - Configuración general de la agencia
 import { STORAGE_KEY_CONFIG_GENERAL } from '../config/storage';
+import { isSupabaseConfigured } from '../lib/supabaseClient';
+import { guardarConfigGeneralDB } from './sistemaSupabaseService';
 
 export const CONFIG_GENERAL_DEFAULT = {
   nombreAgencia: 'JureTravel',
@@ -27,9 +29,14 @@ export function cargarConfigGeneral() {
   return { ...CONFIG_GENERAL_DEFAULT };
 }
 
-export function guardarConfigGeneral(cfg) {
+export function guardarConfigGeneral(cfg, { syncDb = true } = {}) {
   try {
     localStorage.setItem(STORAGE_KEY_CONFIG_GENERAL, JSON.stringify(cfg));
+    if (syncDb && isSupabaseConfigured) {
+      guardarConfigGeneralDB(cfg).catch((err) => {
+        console.warn('Error guardando config general en Supabase:', err?.message || err);
+      });
+    }
   } catch (e) {
     console.error('Error saving config general', e);
   }

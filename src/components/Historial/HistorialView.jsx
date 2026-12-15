@@ -2,9 +2,11 @@
 import React, { useState } from 'react';
 import {
   Search,
-  Filter,  Edit,
+  Filter,
+  Edit,
   Trash2,
-  Copy,  Users,
+  Copy,
+  Users,
   MapPin,
   Calendar,
   FolderOpen,
@@ -12,6 +14,7 @@ import {
   FileText
 } from 'lucide-react';
 import { normalizarServicios, totalNetoItems, SECCION_LABEL } from '../../services/serviciosService';
+import { formatFechaLarga, formatearMonto } from '../../services/calendarioService';
 
 export default function HistorialView({
   cotizaciones = [],
@@ -168,8 +171,18 @@ export default function HistorialView({
                 {/* Client & ID Info (4 cols) */}
                 <div style={{ gridColumn: 'span 4' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                    <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>
-                      {q.id}
+                    <span
+                      style={{
+                        fontSize: '0.75rem',
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: '#eff6ff',
+                        color: '#1d4ed8'
+                      }}
+                    >
+                      {q.codigoTicket || q.id}
                     </span>
                     {getStatusBadge(q.estado)}
                     {getUrgencyBadge(q)}
@@ -188,7 +201,8 @@ export default function HistorialView({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', color: 'var(--text-main)', marginBottom: '4px' }}>
                     <Calendar size={14} color="var(--text-secondary)" />
                     <span>
-                      {q.fechaViajeInicio} al {q.fechaViajeFin}
+                      {q.fechaViajeInicio ? formatFechaLarga(q.fechaViajeInicio) : '—'} al{' '}
+                      {q.fechaViajeFin ? formatFechaLarga(q.fechaViajeFin) : '—'}
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
@@ -197,7 +211,7 @@ export default function HistorialView({
                       {q.pax} {q.pax === 1 ? 'Pasajero' : 'Pasajeros'}
                     </span>
                     <span style={{ margin: '0 4px' }}>•</span>
-                    <span>Cotizado: {q.fechaCotizacion}</span>
+                    <span>Contratado: {q.fechaCotizacion ? formatFechaLarga(q.fechaCotizacion) : '—'}</span>
                   </div>
                 </div>
 
@@ -208,13 +222,13 @@ export default function HistorialView({
                       Venta Total:
                     </span>
                     <span style={{ fontFamily: 'var(--font-heading)', fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)' }}>
-                      {q.moneda || 'USD'} ${ventaTotal.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                      {formatearMonto(ventaTotal, q.moneda || 'USD')}
                     </span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                    <span>Costo real: ${tn.toFixed(2)}</span>
+                    <span>Costo neto: {formatearMonto(tn, q.moneda || 'USD')}</span>
                     <span style={{ color: ganancia >= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
-                      Ganancia: +${ganancia.toFixed(2)} ({margen.toFixed(0)}%)
+                      Ganancia: +{formatearMonto(ganancia, q.moneda || 'USD')} ({margen.toFixed(1)}%)
                     </span>
                   </div>
                 </div>

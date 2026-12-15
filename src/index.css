@@ -1123,32 +1123,32 @@ input[type="checkbox"], input[type="radio"] {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(26, 20, 15, 0.74);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(10, 34, 64, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   z-index: 100;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 20px;
   animation: fadeIn 0.15s ease-out;
 }
 
 .modal-content {
   background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 24px 48px -12px rgba(10, 34, 64, 0.22), 0 4px 12px rgba(10, 34, 64, 0.06);
   max-width: 900px;
   width: 100%;
-  max-height: 90vh;
+  max-height: 92vh;
   overflow-y: auto;
   position: relative;
   animation: scaleUp 0.18s ease-out;
 }
 
 .modal-header {
-  padding: 18px 24px;
+  padding: 16px 22px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -1156,44 +1156,45 @@ input[type="checkbox"], input[type="radio"] {
   gap: 12px;
   position: sticky;
   top: 0;
-  background: var(--bg-surface);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
   z-index: 2;
 }
 
 .modal-body {
-  padding: 24px;
+  padding: 22px;
 }
 
 .modal-footer {
-  padding: 16px 24px;
+  padding: 14px 22px;
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  background: var(--bg-subtle);
+  background: var(--bg-surface-elevated);
   flex-wrap: wrap;
 }
 
 .modal-close-btn {
-  background: transparent;
+  background: var(--bg-surface-elevated);
   border: 1px solid var(--border);
   color: var(--text-muted);
   cursor: pointer;
   width: 32px;
   height: 32px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 1.15rem;
-  transition: var(--transition-fast);
+  transition: all 0.15s ease;
 }
 
 .modal-close-btn:hover {
-  background: var(--danger-bg);
-  color: var(--neon-pink);
-  border-color: var(--danger-border);
+  background: #fee2e2;
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.35);
 }
 
 @keyframes fadeIn {
@@ -1835,10 +1836,11 @@ a:focus-visible {
 
 .jf-cobro-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+  grid-template-columns: minmax(0, 1.18fr) minmax(300px, 0.82fr);
   gap: 20px;
-  padding: 20px 24px;
+  padding: 20px 22px;
   overflow-y: auto;
+  background: var(--bg-surface);
 }
 
 .jf-cobro-form {
@@ -1846,6 +1848,91 @@ a:focus-visible {
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+}
+
+.jf-cobro-step {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.jf-cobro-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jf-cobro-step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--jure-navy);
+}
+
+.jf-cobro-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--jure-navy);
+  color: #ffffff;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jf-cobro-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jf-cobro-quick-chip {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--jure-navy);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.jf-cobro-quick-chip:hover {
+  border-color: var(--primary);
+  background: #eff6ff;
+  color: var(--primary);
+}
+
+.jf-cobro-amount-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(29, 78, 216, 0.28);
+  background: rgba(29, 78, 216, 0.03);
+}
+
+.jf-cobro-navy-card {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.jf-cobro-navy-head {
+  background: linear-gradient(135deg, #0a2240 0%, #153963 100%);
+  color: #ffffff;
+  padding: 12px 14px;
 }
 
 .jf-cobro-tipos {

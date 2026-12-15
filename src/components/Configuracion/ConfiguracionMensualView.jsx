@@ -65,9 +65,7 @@ export default function ConfiguracionMensualView({
   cotizaciones = []
 }) {
   const [mes, setMes] = useState(getMesActual());
-  const [proveedorId, setProveedorId] = useState(() =>
-    normalizeProveedorId(operadoresList[0]?.id || 'aero')
-  );
+  const [proveedorId, setProveedorId] = useState('aero');
   const [bloques, setBloques] = useState([]);
   const [errors, setErrors] = useState([]);
   const [confirmacion, setConfirmacion] = useState(null);
@@ -79,8 +77,8 @@ export default function ConfiguracionMensualView({
     offsetMesPago: '0'
   });
 
-  // Proveedores: los del directorio + los que ya tienen configuración + los
-  // que aparecen en cotizaciones (para que un proveedor nuevo sea configurable).
+  // Solo los proveedores que liquidan por bloques bimestrales de emisión (por defecto, Aero).
+  // Los demás TTOOs (Azabache, HotelDo, etc.) no tienen reglas de bloques y no deben aparecer acá.
   const proveedores = useMemo(() => {
     const mapa = new Map();
     const agregar = (id, nombre) => {
@@ -91,22 +89,13 @@ export default function ConfiguracionMensualView({
       }
     };
 
-    (operadoresList || []).forEach((op) => agregar(op.id, op.nombre));
-    (configMensual || []).forEach((cfg) => agregar(cfg.proveedorId, cfg.proveedorNombre));
-
-    (cotizaciones || []).forEach((quote) => {
-      if (!quote) return;
-      normalizarServicios(quote.servicios, { pax: quote.pax }).forEach((item) => {
-        agregar(item.proveedorId, item.proveedor);
-        (item.ofertas || []).forEach((oferta) =>
-          agregar(oferta.proveedorId, oferta.proveedor)
-        );
-      });
-    });
+    (operadoresList || [])
+      .filter((op) => op?.tipoReglaPago === 'bloques_emision' || normalizeProveedorId(op?.id) === 'aero')
+      .forEach((op) => agregar(op.id, op.nombre));
 
     if (mapa.size === 0) mapa.set('aero', { id: 'aero', nombre: 'Aero' });
     return [...mapa.values()].sort((a, b) => a.nombre.localeCompare(b.nombre));
-  }, [operadoresList, configMensual, cotizaciones]);
+  }, [operadoresList]);
 
   const ultimoDia = diasDelMes(mes);
   const mesActual = getMesActual();
@@ -542,161 +531,35 @@ export default function ConfiguracionMensualView({
         </div>
       </div>
 
-      {/* Selector de mes y proveedor */}
-      <div className="card" style={{ marginBottom: '18px' }}>
-        <div className="card-header">
-          <div className="card-title-group">
-            <div className="card-icon">
-              <CalendarClock size={18} />
-            </div>
-            <div>
-              <h3 className="card-title">Mes y proveedor a configurar</h3>
-              <p className="card-subtitle">Cada proveedor tiene su propio calendario BSP</p>
-            </div>
-          </div>
-
-          <div className="toolbar" style={{ gap: '8px' }}>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => setMes(shiftMes(mes, -1))}
-              title="Mes anterior"
-            >
-              <ChevronLeft size={15} />
+      {/* Navegación rápida de mes para Aero */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+          Editando: <strong style={{ color: 'var(--jure-navy)' }}>{formatMesLabel(mes)}</strong> · Aero Cuenta Corriente
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+          {mes !== mesActual && (
+            <button className="btn btn-outline btn-sm" onClick={() => setMes(mesActual)}>
+              Ir al mes actual
             </button>
-            <div style={{ minWidth: '170px', textAlign: 'center' }}>
-              <strong style={{ fontFamily: 'var(--font-heading)', fontSize: '0.95rem' }}>
-                {formatMesLabel(mes)}
-              </strong>
-              {mes !== mesActual && (
-                <div>
-                  <button
-                    className="btn btn-outline btn-sm"
-                    style={{ marginTop: '4px' }}
-                    onClick={() => setMes(mesActual)}
-                  >
-                    Ir al mes actual
-                  </button>
-                </div>
-              )}
-            </div>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => setMes(shiftMes(mes, 1))}
-              title="Mes siguiente"
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
-          {proveedores.map((op) => {
-            const id = normalizeProveedorId(op.id);
-            const activo = id === pidActual;
-            const tieneConfig = configuradosEsteMes.includes(id);
-            return (
-              <button
-                key={op.id}
-                onClick={() => setProveedorId(op.id)}
-                className={activo ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
-              >
-                {op.nombre}
-                {tieneConfig && (
-                  <span
-                    style={{
-                      width: '7px',
-                      height: '7px',
-                      borderRadius: '50%',
-                      background: activo ? 'var(--text-inverse)' : 'var(--success)',
-                      display: 'inline-block',
-                      marginLeft: '2px'
-                    }}
-                    title="Configurado para este mes"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Generador por regla */}
-      <div className="card" style={{ marginBottom: '18px' }}>
-        <div className="card-header">
-          <div className="card-title-group">
-            <div className="card-icon">
-              <Wand2 size={18} />
-            </div>
-            <div>
-              <h3 className="card-title">Generar el mes con una regla</h3>
-              <p className="card-subtitle">
-                Crea todos los bloques desde el día 1 hasta el último día del mes
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-            gap: '12px',
-            alignItems: 'end'
-          }}
-        >
-          <div>
-            <label className="form-label">Días por bloque</label>
-            <input
-              type="number"
-              min="1"
-              max="31"
-              className="input-field"
-              value={regla.diasPorBloque}
-              onChange={(e) => setRegla((r) => ({ ...r, diasPorBloque: e.target.value }))}
-            />
-          </div>
-          <div>
-            <label className="form-label">Día de pago</label>
-            <input
-              type="number"
-              min="1"
-              max="31"
-              className="input-field"
-              value={regla.diaPago}
-              onChange={(e) => setRegla((r) => ({ ...r, diaPago: e.target.value }))}
-            />
-          </div>
-          <div>
-            <label className="form-label">Mes del pago</label>
-            <select
-              className="select-field"
-              value={regla.offsetMesPago}
-              onChange={(e) => setRegla((r) => ({ ...r, offsetMesPago: e.target.value }))}
-            >
-              <option value="0">Mismo mes</option>
-              <option value="1">Mes siguiente</option>
-            </select>
-          </div>
-          <button className="btn btn-primary" onClick={handleGenerate}>
-            <Wand2 size={16} />
-            <span>Generar bloques</span>
+          )}
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => setMes(shiftMes(mes, -1))}
+            title="Mes anterior"
+          >
+            <ChevronLeft size={15} />
+          </button>
+          <strong style={{ minWidth: '140px', textAlign: 'center', fontFamily: 'var(--font-heading)', fontSize: '0.92rem' }}>
+            {formatMesLabel(mes)}
+          </strong>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => setMes(shiftMes(mes, 1))}
+            title="Mes siguiente"
+          >
+            <ChevronRight size={15} />
           </button>
         </div>
-
-        <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary btn-sm" onClick={handlePlantillaEstandar}>
-            <CalendarDays size={14} />
-            <span>Usar umbrales oficiales Aero (4 bloques: 01-07, 08-15, 16-22, 23-fin)</span>
-          </button>
-          <button className="btn btn-outline btn-sm" onClick={handleRenovarBimestreAero}>
-            <CalendarDays size={14} />
-            <span>Renovar los 2 meses del bimestre ({formatBimestreLabel(mes)})</span>
-          </button>
-        </div>
-
-        <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: '10px 0 0' }}>
-          Umbrales oficiales Aero (renovación cada 2 meses): 01 al 07 → vence el 13/14 · 08 al 15 → vence el 19/21 · 16 al 22 → vence el 27/30 · 23 al fin de mes → vence el 04/07 del mes siguiente.
-        </p>
       </div>
 
       {/* Editor de bloques */}
@@ -715,6 +578,14 @@ export default function ConfiguracionMensualView({
           </div>
 
           <div className="toolbar" style={{ gap: '8px', flexWrap: 'wrap' }}>
+            <button className="btn btn-secondary btn-sm" onClick={handlePlantillaEstandar}>
+              <CalendarDays size={14} />
+              <span>4 bloques Aero (01-07, 08-15, 16-22, 23-fin)</span>
+            </button>
+            <button className="btn btn-outline btn-sm" onClick={handleRenovarBimestreAero}>
+              <CalendarDays size={14} />
+              <span>Renovar bimestre ({formatBimestreLabel(mes)})</span>
+            </button>
             <button className="btn btn-secondary btn-sm" onClick={handleCopyPrevMonth}>
               <Copy size={14} />
               <span>Copiar mes anterior</span>
@@ -728,15 +599,17 @@ export default function ConfiguracionMensualView({
               <CopyPlus size={14} />
               <span>Copiar al mes siguiente</span>
             </button>
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={handleApplyAllProviders}
-              disabled={bloques.length === 0}
-              title="Aplica estos mismos bloques a todos los proveedores del mes"
-            >
-              <Layers size={14} />
-              <span>Aplicar a todos</span>
-            </button>
+            {proveedores.length > 1 && (
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={handleApplyAllProviders}
+                disabled={bloques.length === 0}
+                title="Aplica estos mismos bloques a todos los proveedores del mes"
+              >
+                <Layers size={14} />
+                <span>Aplicar a todos</span>
+              </button>
+            )}
             <button className="btn btn-outline btn-sm" onClick={addBloque}>
               <Plus size={14} />
               <span>Agregar bloque</span>
@@ -1037,35 +910,7 @@ export default function ConfiguracionMensualView({
         </div>
       </div>
 
-      {/* Resumen del mes: qué proveedores ya están configurados */}
-      <div className="card" style={{ marginTop: '18px' }}>
-        <div className="card-header">
-          <div className="card-title-group">
-            <div className="card-icon">
-              <CheckCircle2 size={18} />
-            </div>
-            <div>
-              <h3 className="card-title">Estado del mes · {formatMesLabel(mes)}</h3>
-              <p className="card-subtitle">Proveedores con bloques configurados</p>
-            </div>
-          </div>
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-          {proveedores.map((op) => {
-            const cfg = getConfigMesProveedor(configMensual, op.id, mes);
-            const ok = cfg && cfg.bloques?.length > 0;
-            return (
-              <span
-                key={op.id}
-                className={ok ? 'badge badge-success' : 'badge badge-neutral'}
-                style={{ textTransform: 'none' }}
-              >
-                {op.nombre}: {ok ? `${cfg.bloques.length} bloque(s)` : 'sin configurar'}
-              </span>
-            );
-          })}
-        </div>
-      </div>
+      {/* Fin de editor de bloques Aero */}
 
       <ConfirmDialog
         open={Boolean(confirmacion)}

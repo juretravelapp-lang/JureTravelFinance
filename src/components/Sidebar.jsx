@@ -1,7 +1,6 @@
 // Sidebar.jsx - Panel de navegación principal con secciones claras
 import React from 'react';
 import {
-  Calculator,
   History,
   FolderOpen,
   Building2,
@@ -18,37 +17,38 @@ import {
   Bell,
   Settings,
   ShieldCheck,
-  BookOpen
+  Receipt,
+  Plane
 } from 'lucide-react';
 import jureLogo from '../assets/jure-travel-logo.png';
 
-// Agrupación funcional de la navegación
+// Agrupación funcional de la navegación (Operaciones + Tesorería + Configuración)
 const NAV_GROUPS = [
   {
-    label: 'Operativa diaria',
+    label: 'Centro de Control',
     items: [
-      { id: 'cotizador', label: 'Cotizador de Viajes', icon: Calculator },
-      { id: 'historial', label: 'Historial de Cotizaciones', icon: History },
+      { id: 'alertas', label: 'Salud y Alertas', icon: Bell }
+    ]
+  },
+  {
+    label: 'Operaciones',
+    items: [
       { id: 'clientes', label: 'Clientes', icon: Users },
+      { id: 'cotizador', label: 'Viajes', icon: Plane },
+      { id: 'historial', label: 'Tickets / Historial', icon: History },
       { id: 'drive', label: 'Expedientes & Drive', icon: FolderOpen }
     ]
   },
   {
-    label: 'Cobranzas y Pagos',
+    label: 'Tesorería',
     items: [
-      { id: 'pagosTTOO', label: 'Calendario de Pagos', icon: Wallet },
-      { id: 'cobros', label: 'Calendario de Cobros', icon: HandCoins },
-      { id: 'planCobros', label: 'Plan de Cobros', icon: Calendar },
-      { id: 'ccClientes', label: 'C/C Clientes', icon: BookOpen },
-      { id: 'ccProveedores', label: 'C/C Proveedores', icon: Building2 }
-    ]
-  },
-  {
-    label: 'Análisis',
-    items: [
-      { id: 'dashboard', label: 'Métricas & Ganancias', icon: BarChart3 },
-      { id: 'alertas', label: 'Alertas', icon: Bell },
-      { id: 'reportes', label: 'Reportes', icon: FileText }
+      { id: 'cajas', subTab: 'dashboard', label: 'Dashboard financiero', icon: BarChart3 },
+      { id: 'ccClientes', label: 'Cobros a clientes', icon: HandCoins },
+      { id: 'ccProveedores', label: 'Pagos a proveedores', icon: Building2 },
+      { id: 'cajas', subTab: 'gastos', label: 'Otros ingresos y gastos', icon: Receipt },
+      { id: 'cobros', label: 'Calendario de cobros', icon: Calendar },
+      { id: 'pagosTTOO', label: 'Calendario de pagos', icon: Wallet },
+      { id: 'reportes', label: 'Informes financieros', icon: FileText }
     ]
   },
   {
@@ -65,6 +65,8 @@ const NAV_GROUPS = [
 export default function Sidebar({
   activeTab,
   setActiveTab,
+  tesoreriaSubTab = 'dashboard',
+  onSelectTesoreriaSubTab,
   isCollapsed,
   setIsCollapsed,
   urgentesCount,
@@ -125,20 +127,29 @@ export default function Sidebar({
             {!isCollapsed && <div className="nav-section-label">{group.label}</div>}
             {group.items.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = item.subTab
+                ? activeTab === item.id && tesoreriaSubTab === item.subTab
+                : activeTab === item.id;
               const badgeCount =
-                item.id === 'historial'
-                  ? urgentesCount
-                  : item.id === 'pagosTTOO'
-                    ? pagosVencidosCount
-                    : 0;
+                item.id === 'alertas'
+                  ? pagosVencidosCount
+                  : item.id === 'historial'
+                    ? urgentesCount
+                    : item.id === 'pagosTTOO'
+                      ? pagosVencidosCount
+                      : 0;
               const showBadge = badgeCount > 0;
 
               return (
                 <button
-                  key={item.id}
+                  key={`${item.id}-${item.subTab || 'root'}`}
                   className={`nav-item ${isActive ? 'active' : ''}`}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    if (item.subTab && onSelectTesoreriaSubTab) {
+                      onSelectTesoreriaSubTab(item.subTab);
+                    }
+                  }}
                   title={isCollapsed ? item.label : undefined}
                 >
                   <span className="nav-item-icon">

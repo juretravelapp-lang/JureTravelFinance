@@ -1,20 +1,31 @@
 // OperadoresView.jsx - Tour Operators (TTOO) Management Directory
-import React, { useState } from 'react';
-import { Building2, Plus, Plane, Hotel, ShieldCheck, Car, Clock, Mail } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Building2, Plus, Plane, Hotel, ShieldCheck, Car, Clock, Mail, Edit2, Trash2 } from 'lucide-react';
 import { INITIAL_OPERADORES } from '../../data/initialData';
 import { normalizarServicios } from '../../services/serviciosService';
+import { cargarTiposServicio } from '../../services/tiposServicioService';
 
 export default function OperadoresView({
   cotizaciones = [],
   operadoresList = null,
-  onAgregarOperador
+  onAgregarOperador,
+  onActualizarOperador,
+  onEliminarOperador
 }) {
   const [operadoresLocales, setOperadoresLocales] = useState(INITIAL_OPERADORES);
   const operadores = Array.isArray(operadoresList) ? operadoresList : operadoresLocales;
+  const serviciosCatalogo = useMemo(() => {
+    const lista = cargarTiposServicio().filter((t) => t.activo !== false).map((t) => t.nombre);
+    return lista.length > 0 ? lista : ['Aéreos', 'Hoteles', 'Traslados', 'Asistencia al viajero'];
+  }, []);
+
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editandoOp, setEditandoOp] = useState(null);
   const [newNombre, setNewNombre] = useState('');
-  const [newCategoria] = useState('Multiservicio');
-  const [newPrestaciones, setNewPrestaciones] = useState(['Hotel']);
+  const [newCategoria, setNewCategoria] = useState('Multiservicio');
+  const [newPrestaciones, setNewPrestaciones] = useState(['Hoteles']);
+  const [newTipoRegla, setNewTipoRegla] = useState('dias_antes_viaje');
+  const [newDiasAntes, setNewDiasAntes] = useState('7');
   const [newDescripcion, setNewDescripcion] = useState('');
   const [newContacto, setNewContacto] = useState('');
 
@@ -34,9 +45,63 @@ export default function OperadoresView({
     }).length;
   };
 
-  const handleAddOperator = (e) => {
+  const abrirNuevo = () => {
+    setEditandoOp(null);
+    setNewNombre('');
+    setNewCategoria('Multiservicio');
+    setNewPrestaciones(['Hoteles']);
+    setNewTipoRegla('dias_antes_viaje');
+    setNewDiasAntes('7');
+    setNewDescripcion('');
+    setNewContacto('');
+    setShowAddModal(true);
+  };
+
+  const abrirEditar = (op) => {
+    setEditandoOp(op);
+    setNewNombre(op.nombre || '');
+    setNewCategoria(op.categoria || 'Multiservicio');
+    setNewPrestaciones(Array.isArray(op.prestaciones) && op.prestaciones.length > 0 ? op.prestaciones : ['Hoteles']);
+    setNewTipoRegla(op.tipoReglaPago || (op.id === 'aero' ? 'bloques_emision' : 'dias_antes_viaje'));
+    setNewDiasAntes(String(op.diasAntesDefault ?? 7));
+    setNewDescripcion(op.descripcion || '');
+    setNewContacto(op.contacto || '');
+    setShowAddModal(true);
+  };
+
+  const handleAddOperator = async (e) => {
     e.preventDefault();
     if (!newNombre.trim()) return;
+
+    const diasNum = Math.max(0, Number(newDiasAntes) || 0);
+    const politicaTxt =
+      newTipoRegla === 'bloques_emision'
+        ? 'Según umbrales bimestrales de emisión (Aero BSP)'
+        : newTipoRegla === 'dias_antes_viaje'
+          ? `Hasta ${diasNum} día(s) antes del inicio del viaje`
+          : 'Fecha manual por servicio';
+
+    if (editandoOp) {
+      const actualizado = {
+        ...editandoOp,
+        nombre: newNombre.trim(),
+        categoria: newCategoria,
+        prestaciones: newPrestaciones,
+        tipoReglaPago: newTipoRegla,
+        diasAntesDefault: diasNum,
+        tiempoEsperaPromedio: politicaTxt,
+        descripcion: newDescripcion || 'Operador turístico registrado',
+        contacto: newContacto || 'contacto@operador.com'
+      };
+      if (onActualizarOperador) {
+        await onActualizarOperador(actualizado);
+      } else {
+        setOperadoresLocales((prev) => prev.map((item) => (item.id === editandoOp.id ? actualizado : item)));
+      }
+      setEditandoOp(null);
+      setShowAddModal(false);
+      return;
+    }
 
     const baseId =
       newNombre
@@ -59,14 +124,16 @@ export default function OperadoresView({
       nombre: newNombre.trim(),
       categoria: newCategoria,
       prestaciones: newPrestaciones,
+      tipoReglaPago: newTipoRegla,
+      diasAntesDefault: diasNum,
       descripcion: newDescripcion || 'Operador turístico registrado',
-      tiempoEsperaPromedio: 'Hasta fecha límite pactada en la reserva',
+      tiempoEsperaPromedio: politicaTxt,
       contacto: newContacto || 'contacto@operador.com',
       badgeColor: 'badge-info'
     };
 
     if (onAgregarOperador) {
-      onAgregarOperador(newOp);
+      await onAgregarOperador(newOp);
     } else {
       setOperadoresLocales((prev) => [...prev, newOp]);
     }
@@ -74,6 +141,15 @@ export default function OperadoresView({
     setNewDescripcion('');
     setNewContacto('');
     setShowAddModal(false);
+  };
+
+  const handleEliminar = async (op) => {
+    if (!window.confirm(`¿Eliminar al proveedor "${op.nombre}"?`)) return;
+    if (onEliminarOperador) {
+      await onEliminarOperador(op);
+    } else {
+      setOperadoresLocales((prev) => prev.filter((item) => item.id !== op.id));
+    }
   };
 
   const togglePrestacion = (p) => {
@@ -99,7 +175,7 @@ export default function OperadoresView({
             </p>
           </div>
 
-          <button className="btn btn-primary btn-sm" onClick={() => setShowAddModal(true)}>
+          <button className="btn btn-primary btn-sm" onClick={abrirNuevo}>
             <Plus size={15} />
             <span>Agregar Proveedor TTOO</span>
           </button>
@@ -151,9 +227,27 @@ export default function OperadoresView({
                     </div>
                   </div>
 
-                  <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
-                    {quotesCount} {quotesCount === 1 ? 'cotización' : 'cotizaciones'}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
+                      {quotesCount} {quotesCount === 1 ? 'viaje' : 'viajes'}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm btn-icon-only"
+                      onClick={() => abrirEditar(op)}
+                      title="Editar proveedor"
+                    >
+                      <Edit2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm btn-icon-only"
+                      onClick={() => handleEliminar(op)}
+                      title="Eliminar proveedor"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Description */}
@@ -231,26 +325,61 @@ export default function OperadoresView({
         <div className="modal-backdrop" onClick={() => setShowAddModal(false)}>
           <div className="modal-content" style={{ maxWidth: '500px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 style={{ fontSize: '1.1rem', margin: 0 }}>Registrar Nuevo Proveedor (TTOO)</h3>
+              <h3 style={{ fontSize: '1.1rem', margin: 0 }}>
+                {editandoOp ? `Editar Proveedor · ${editandoOp.nombre}` : 'Registrar Nuevo Proveedor (TTOO)'}
+              </h3>
             </div>
             <form onSubmit={handleAddOperator}>
               <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div className="form-group">
-                  <label className="form-label">Nombre del Operador (TTOO)</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="Ej: Logan Travel, Juliá Tours..."
-                    value={newNombre}
-                    onChange={(e) => setNewNombre(e.target.value)}
-                    required
-                  />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div className="form-group">
+                    <label className="form-label">Nombre del Operador (TTOO)</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="Ej: Logan Travel, Juliá Tours..."
+                      value={newNombre}
+                      onChange={(e) => setNewNombre(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Categoría</label>
+                    <select className="select-field" value={newCategoria} onChange={(e) => setNewCategoria(e.target.value)}>
+                      <option value="Multiservicio">Multiservicio</option>
+                      <option value="Aereos">Aéreos</option>
+                      <option value="Hoteles">Hoteles</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: newTipoRegla === 'dias_antes_viaje' ? '1.4fr 1fr' : '1fr', gap: '10px' }}>
+                  <div className="form-group">
+                    <label className="form-label">Regla de vencimiento de pago</label>
+                    <select className="select-field" value={newTipoRegla} onChange={(e) => setNewTipoRegla(e.target.value)}>
+                      <option value="dias_antes_viaje">Días antes del inicio del viaje</option>
+                      <option value="bloques_emision">Bloques bimestrales de emisión (Aero BSP)</option>
+                      <option value="manual">Fecha manual por servicio</option>
+                    </select>
+                  </div>
+                  {newTipoRegla === 'dias_antes_viaje' && (
+                    <div className="form-group">
+                      <label className="form-label">Días antes</label>
+                      <input
+                        type="number"
+                        min="0"
+                        className="input-field mono"
+                        value={newDiasAntes}
+                        onChange={(e) => setNewDiasAntes(e.target.value)}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Prestaciones que provee</label>
+                  <label className="form-label">Servicios que provee</label>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                    {['Aéreos', 'Hotel', 'Traslados', 'Asistencia al Viajero'].map((prestacion) => {
+                    {serviciosCatalogo.map((prestacion) => {
                       const isChecked = newPrestaciones.includes(prestacion);
                       return (
                         <button
